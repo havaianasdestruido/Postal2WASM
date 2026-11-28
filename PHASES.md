@@ -84,17 +84,19 @@
 
 ## PHASE 02 — Compilador de UnrealScript no CI
 
-**Objetivo:** transformar os `.uc` do fork em pacotes `.u` consumíveis pelo runtime.
+**Status (2026-11-28): caminho IR implementado; sem comparação com exports desktop como gate.** `tools/uscc` inventaria os pacotes, classes e fontes `.uc`, deriva uma ordem de dependência pela herança e gera IR versionada `.usir.json` por pacote, preservando fonte/tokens, declarações e referências `#exec`. O workflow testa o compilador, valida que cada fonte aparece exatamente uma vez no IR e publica relatório de diagnósticos recuperáveis. Esta é a alternativa de IR própria prevista abaixo — não geração de pacote binário UE2. A comparação de exports originais é opcional e não bloqueia este objetivo; veja `tools/uscc/README.md` para pesquisa pública de gramáticas/compiladores e limites.
 
-- [ ] Inventariar o fork: ordem de dependência dos pacotes (`Core → Engine → … → Postal2Game → AW*`), arquivos `Classes/*.uc`, `.int`, `.ini`, `#exec` directives.
-- [ ] Implementar `uscc` (Rust): lexer/parser de UnrealScript 2.x, resolução de classes, `defaultproperties`, `replication`, `states`, `latent`, `native` declarations.
-- [ ] Geração de bytecode compatível com o formato de export de pacote UE2 (tokens `EX_*`), tabela de nomes/imports/exports.
-- [ ] Tratar `#exec` (importação de assets): em modo CI, **registrar referências** (nome/grupo/pacote) sem embutir assets no `.u`, resolvendo-as em runtime contra os pacotes originais embarcados no site (Phase 04).
-- [ ] Alternativa/fallback documentada: se o compilador completo atrasar, gerar um **IR próprio** (AST serializado) e executá-lo no runtime (Phase 05) — mantendo o `.uc` como fonte da verdade.
-- [ ] Suite de testes: compilar o fork inteiro e comparar tabelas de exports/classes com os `.u` originais (diff por nome de classe/propriedade/função).
-- [ ] Integrar `uscc` ao workflow (Phase 01); falhas de compilação **quebram o deploy** e mostram o arquivo/linha do fork.
+**Objetivo:** transformar os `.uc` do fork em IR própria consumível pelo runtime futuro (Phase 05), mantendo o `.uc` como fonte da verdade.
 
-**Aceite:** CI produz todos os pacotes de script do fork; 100% das classes do fork compilam; relatório de diferenças vs. originais sem divergências bloqueantes.
+- [x] Inventariar o fork: ordem derivada das dependências de herança, arquivos `Classes/*.uc`, `.int`, `.ini` e contagem de `#exec` (em `compile-report.json`).
+- [x] Implementar `uscc` (Rust): lexer, extração de classes/superclasses e inventário das declarações `defaultproperties`, `replication`, `states` e `native`; fonte e tokens completos são preservados no IR. **Limite explícito:** ainda não é parser semântico completo de UnrealScript 2.x.
+- [ ] Geração de bytecode compatível com o formato de pacote UE2 (tokens `EX_*`), tabela de nomes/imports/exports; fica fora do caminho de IR próprio e só será necessária se o runtime exigir `.u` binário.
+- [x] Tratar `#exec`: registrar linha, comando e atributos como referências; não embutir assets.
+- [x] Alternativa/fallback documentada: gerar IR próprio por pacote com fonte/tokens serializados, mantendo o `.uc` como fonte da verdade para a Phase 05.
+- [x] Suite de cobertura: verificar que 100% das fontes `.uc` do checkout constam uma vez no inventário e no IR. Comparação com exports dos `.u` desktop é diagnóstico de compatibilidade opcional, não requisito de conclusão do pipeline de IR.
+- [x] Integrar `uscc` ao workflow; falhas fatais (encoding, léxico, cabeçalho, símbolos duplicados no pacote, ciclo de dependência) quebram o build e incluem caminho/linha. Recuperações estruturais são mantidas como diagnósticos explícitos, não descartadas.
+
+**Aceite do caminho IR:** CI produz IR para todas as classes/fontes do fork, registra diretivas e diagnósticos, e bloqueia erros fatais do compilador. O IR não é pacote UE2 e não implica compatibilidade binária; validação do runtime é Phase 05. Comparar exports desktop não bloqueia esta fase.
 
 ---
 

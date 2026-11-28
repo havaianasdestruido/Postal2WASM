@@ -23,6 +23,35 @@ class PipelineTests(unittest.TestCase):
             text=True,
         )
 
+    def test_uscc_verifier_checks_source_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_root = root / "fork"
+            output = root / "scripts"
+            source = source_root / "Core" / "Classes" / "Object.uc"
+            source.parent.mkdir(parents=True)
+            output.mkdir()
+            source.write_text("class Object native;\\n", encoding="utf-8")
+            (output / "Core.usir.json").write_text(json.dumps({
+                "format": "postal2-uscc-ir", "package": "Core", "classCount": 1,
+                "classes": [{"name": "Object", "sourcePath": "Core/Classes/Object.uc", "source": "class Object native;\\n", "tokens": []}],
+            }), encoding="utf-8")
+            package = {"name": "Core", "irFile": "Core.usir.json", "classCount": 1}
+            report = {"outputFormat": "postal2-uscc-ir", "classCount": 1, "ucFileCount": 1,
+                      "packageCount": 1, "sourceDiagnosticCount": 0, "sourceDiagnostics": [],
+                      "classes": [{"name": "Object", "package": "Core", "source": "Core/Classes/Object.uc"}],
+                      "packages": [package]}
+            index = {"outputFormat": "postal2-uscc-ir", "classCount": 1, "ucFileCount": 1,
+                     "packageCount": 1, "sourceDiagnosticCount": 0, "packages": [package]}
+            (output / "compile-report.json").write_text(json.dumps(report), encoding="utf-8")
+            (output / "scripts-index.json").write_text(json.dumps(index), encoding="utf-8")
+            result = self._run("scripts/verify_uscc.py", str(source_root), str(output))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report["classes"] = []
+            (output / "compile-report.json").write_text(json.dumps(report), encoding="utf-8")
+            result = self._run("scripts/verify_uscc.py", str(source_root), str(output))
+            self.assertNotEqual(result.returncode, 0)
+
     def test_build_and_verify_with_hash_rotation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
