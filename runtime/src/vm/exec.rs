@@ -15,6 +15,7 @@ use super::value::{
 use super::VirtualMachine;
 
 const MAX_OPS_PER_INVOCATION: usize = 500_000;
+const MAX_CALL_DEPTH: usize = 96;
 
 #[derive(Debug, Clone)]
 pub enum LValRoot {
@@ -45,6 +46,7 @@ struct ActiveIterator {
 struct ExecFrame {
     self_id: ObjectId,
     owner_class: String,
+    state_name: Option<String>,
     locals: Vec<UValue>,
     local_index: BTreeMap<String, usize>,
     vstack: Vec<UValue>,
@@ -69,6 +71,21 @@ impl VirtualMachine {
         passed_args: &[UValue],
         caller_out_slots: &mut Vec<(usize, UValue)>,
     ) -> Result<(UValue, Option<LatentAction>), String> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            let msg = format!(
+                "Infinite script recursion ({MAX_CALL_DEPTH} calls) in {}.{}",
+                func.owner_class, func.name
+            );
+            self.warnings.push(msg);
+            return Ok((
+                func.return_type
+                    .as_ref()
+                    .map(PropType::default_value)
+                    .unwrap_or(UValue::None),
+                None,
+            ));
+        }
+
         // Verifica guarda `singular`
         let sig_key = if func.is_singular && this.is_some() {
             let k = func.name.to_ascii_lowercase();
@@ -89,7 +106,9 @@ impl VirtualMachine {
             None
         };
 
+        self.call_depth += 1;
         let result = self.invoke_ufunction_inner(vfs, this, &func, passed_args, caller_out_slots);
+        self.call_depth = self.call_depth.saturating_sub(1);
 
         if let Some(k) = sig_key {
             if let Some(obj) = self.heap.get_mut(this) {
@@ -161,6 +180,7 @@ impl VirtualMachine {
         let mut frame = ExecFrame {
             self_id: this,
             owner_class: func.owner_class.clone(),
+            state_name: func.state_name.clone(),
             locals,
             local_index,
             vstack: Vec::with_capacity(16),
@@ -206,12 +226,17 @@ impl VirtualMachine {
         vfs: &mut Vfs,
         actor_id: ObjectId,
     ) -> Result<(), String> {
-        let Some((code, start_pc, cls_name)) = self.heap.get(actor_id).and_then(|o| {
+        let Some((code, start_pc, cls_name, st_name)) = self.heap.get(actor_id).and_then(|o| {
             let st = o.state_thread.as_ref()?;
             if st.stopped || st.latent.is_some() {
                 return None;
             }
-            Some((Rc::clone(&st.code), st.pc, o.class_name.clone()))
+            Some((
+                Rc::clone(&st.code),
+                st.pc,
+                o.class_name.clone(),
+                st.state_name.clone(),
+            ))
         }) else {
             return Ok(());
         };
@@ -219,6 +244,7 @@ impl VirtualMachine {
         let mut frame = ExecFrame {
             self_id: actor_id,
             owner_class: cls_name,
+            state_name: Some(st_name),
             locals: Vec::new(),
             local_index: BTreeMap::new(),
             vstack: Vec::new(),
@@ -739,33 +765,24 @@ impl VirtualMachine {
                     args,
                 } => {
                     let (vals, lvals) = pop_call_args(frame, args);
-                    let start_parent = match super_class {
-                        Some(sc) => Some(sc.rsplit('.').next().unwrap_or(sc).to_string()),
-                        None => self
-                            .classes
-                            .get(&frame.owner_class.to_ascii_lowercase())
-                            .and_then(|c| c.parent.as_deref())
-                            .map(|p| p.rsplit('.').next().unwrap_or(p).to_string()),
-                    };
                     let mut out_updates = Vec::new();
                     let mut ret = UValue::None;
                     let mut latent = None;
-                    if let Some(parent_cls) = start_parent {
-                        // Verifica primeiro se o estado atual herda de estado pai com essa funcao
-                        let func_opt = self
-                            .find_super_state_function(frame.self_id, name)
-                            .or_else(|| self.find_class_function_from(&parent_cls, name));
-                        if let Some(func) = func_opt {
-                            let (r, l) = self.invoke_ufunction(
-                                vfs,
-                                frame.self_id,
-                                func,
-                                &vals,
-                                &mut out_updates,
-                            )?;
-                            ret = r;
-                            latent = l;
-                        }
+                    if let Some(func) = self.resolve_super_function(
+                        &frame.owner_class,
+                        frame.state_name.as_deref(),
+                        super_class.as_deref(),
+                        name,
+                    ) {
+                        let (r, l) = self.invoke_ufunction(
+                            vfs,
+                            frame.self_id,
+                            func,
+                            &vals,
+                            &mut out_updates,
+                        )?;
+                        ret = r;
+                        latent = l;
                     }
                     self.apply_out_updates(frame, &lvals, out_updates);
                     if let Some(lat) = latent {

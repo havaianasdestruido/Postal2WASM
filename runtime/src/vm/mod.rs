@@ -87,6 +87,7 @@ pub struct VirtualMachine {
     pub screen_width: i32,
     pub screen_height: i32,
     pub is_fullscreen: bool,
+    pub(crate) call_depth: usize,
 }
 
 impl Default for VirtualMachine {
@@ -125,6 +126,7 @@ impl VirtualMachine {
             screen_width: 1280,
             screen_height: 720,
             is_fullscreen: false,
+            call_depth: 0,
         };
         vm.load_builtin_stubs();
         vm
@@ -297,15 +299,35 @@ impl VirtualMachine {
     }
 
     pub(crate) fn default_value_with_structs(&self, owner_class: &str, pt: &PropType) -> UValue {
+        self.default_value_with_structs_depth(owner_class, pt, 0)
+    }
+
+    fn default_value_with_structs_depth(
+        &self,
+        owner_class: &str,
+        pt: &PropType,
+        depth: usize,
+    ) -> UValue {
+        if depth > 8 {
+            return pt.default_value();
+        }
         match pt {
             PropType::Struct(sname) => {
                 let base = pt.default_value();
-                if let UValue::Struct { type_name, mut fields } = base {
+                if let UValue::Struct {
+                    type_name,
+                    mut fields,
+                } = base
+                {
                     if let Some(st) = self.find_struct(owner_class, sname) {
                         for f in &st.fields {
                             fields.insert(
                                 f.name.to_ascii_lowercase(),
-                                self.default_value_with_structs(owner_class, &f.prop_type),
+                                self.default_value_with_structs_depth(
+                                    owner_class,
+                                    &f.prop_type,
+                                    depth + 1,
+                                ),
                             );
                         }
                     }
@@ -315,8 +337,8 @@ impl VirtualMachine {
                 }
             }
             PropType::StaticArray(inner, len) => {
-                let dv = self.default_value_with_structs(owner_class, inner);
-                UValue::Array(vec![dv; *len])
+                let dv = self.default_value_with_structs_depth(owner_class, inner, depth + 1);
+                UValue::Array(vec![dv; (*len).min(4096)])
             }
             _ => pt.default_value(),
         }
@@ -745,29 +767,70 @@ impl VirtualMachine {
         None
     }
 
-    pub(crate) fn find_super_state_function(
+    pub(crate) fn resolve_super_function(
         &self,
-        id: ObjectId,
+        caller_class: &str,
+        caller_state: Option<&str>,
+        explicit_super: Option<&str>,
         fn_name: &str,
     ) -> Option<Rc<UFunction>> {
-        let obj = self.heap.get(id)?;
-        let active_st = obj.active_state.as_deref()?;
-        let (owner_cls, st) = self.find_state_in_hierarchy(&obj.class_name, active_st)?;
         let fkey = fn_name.to_ascii_lowercase();
-        if let Some(parent_st) = &st.parent_state {
-            if let Some(f) = self.find_state_function(&owner_cls, parent_st, &fkey) {
-                return Some(f);
+        let caller_short = caller_class.rsplit('.').next().unwrap_or(caller_class);
+
+        if let Some(sc_raw) = explicit_super {
+            let sc_short = sc_raw.rsplit('.').next().unwrap_or(sc_raw);
+            if let Some(cst) = caller_state {
+                if !sc_short.eq_ignore_ascii_case(caller_short) {
+                    if let Some(f) = self.find_state_function(sc_short, cst, &fkey) {
+                        return Some(f);
+                    }
+                }
+                return self.find_class_function_from(sc_short, fn_name);
             }
+            if sc_short.eq_ignore_ascii_case(caller_short) {
+                let parent_cls = self
+                    .classes
+                    .get(&caller_short.to_ascii_lowercase())
+                    .and_then(|c| c.parent.as_deref())
+                    .map(|p| p.rsplit('.').next().unwrap_or(p))?;
+                return self.find_class_function_from(parent_cls, fn_name);
+            }
+            return self.find_class_function_from(sc_short, fn_name);
         }
-        if let Some(parent_cls) = self
+
+        if let Some(cst) = caller_state {
+            if let Some(st) = self
+                .classes
+                .get(&caller_short.to_ascii_lowercase())
+                .and_then(|c| c.states.get(&cst.to_ascii_lowercase()))
+            {
+                if let Some(parent_st) = &st.parent_state {
+                    if !parent_st.eq_ignore_ascii_case(cst) {
+                        if let Some(f) = self.find_state_function(caller_short, parent_st, &fkey) {
+                            return Some(f);
+                        }
+                    }
+                }
+            }
+            if let Some(parent_cls) = self
+                .classes
+                .get(&caller_short.to_ascii_lowercase())
+                .and_then(|c| c.parent.as_deref())
+                .map(|p| p.rsplit('.').next().unwrap_or(p))
+            {
+                if let Some(f) = self.find_state_function(parent_cls, cst, &fkey) {
+                    return Some(f);
+                }
+            }
+            return self.find_class_function_from(caller_short, fn_name);
+        }
+
+        let parent_cls = self
             .classes
-            .get(&owner_cls.to_ascii_lowercase())
+            .get(&caller_short.to_ascii_lowercase())
             .and_then(|c| c.parent.as_deref())
-            .map(|p| p.rsplit('.').next().unwrap_or(p))
-        {
-            return self.find_state_function(parent_cls, active_st, &fkey);
-        }
-        None
+            .map(|p| p.rsplit('.').next().unwrap_or(p))?;
+        self.find_class_function_from(parent_cls, fn_name)
     }
 
     pub(crate) fn find_state_label_in_hierarchy(
@@ -910,20 +973,28 @@ impl VirtualMachine {
             if state_changed {
                 let _ = self.invoke_optional_event(vfs, id, "BeginState", &[]);
             }
-            let target_lbl = if label.is_empty() || label.eq_ignore_ascii_case("none") {
-                "begin".to_string()
-            } else {
-                label.to_ascii_lowercase()
-            };
-            if let Some((code, start_pc)) = self.find_state_label_in_hierarchy(id, &target_lbl) {
-                if let Some(obj) = self.heap.get_mut(id) {
-                    obj.state_thread = Some(StateThread {
-                        state_name: target_st_name,
-                        code,
-                        pc: start_pc,
-                        latent: None,
-                        stopped: false,
-                    });
+            let still_in_target = self
+                .heap
+                .get(id)
+                .and_then(|o| o.active_state.as_deref())
+                .is_some_and(|cur| cur.eq_ignore_ascii_case(&target_st_name));
+            if still_in_target {
+                let target_lbl = if label.is_empty() || label.eq_ignore_ascii_case("none") {
+                    "begin".to_string()
+                } else {
+                    label.to_ascii_lowercase()
+                };
+                if let Some((code, start_pc)) = self.find_state_label_in_hierarchy(id, &target_lbl)
+                {
+                    if let Some(obj) = self.heap.get_mut(id) {
+                        obj.state_thread = Some(StateThread {
+                            state_name: target_st_name,
+                            code,
+                            pc: start_pc,
+                            latent: None,
+                            stopped: false,
+                        });
+                    }
                 }
             }
         }
