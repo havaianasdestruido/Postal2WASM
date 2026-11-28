@@ -213,6 +213,8 @@ pub fn lex_uc_source(source: &str) -> Result<LexedClassSource, String> {
                             }
                             if i + 1 < n {
                                 i += 2;
+                            } else {
+                                i = n;
                             }
                             continue;
                         } else if ch == '"' {
@@ -382,6 +384,8 @@ fn skip_ws_and_comments(chars: &[char], i: &mut usize, line: &mut usize) {
             }
             if *i + 1 < n {
                 *i += 2;
+            } else {
+                *i = n;
             }
         } else {
             break;

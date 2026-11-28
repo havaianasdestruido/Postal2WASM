@@ -1056,7 +1056,11 @@ impl<'a> ClassParser<'a> {
         // Restante do corpo do estado: rotulos (`Begin:`, etc.) e instrucoes latentes/script.
         let mut bc = BodyCompiler::new(cls, &[], false);
         while !self.is_eof() && !self.eat_sym("}") {
+            let before = self.pos;
             bc.parse_stmt_or_label(self)?;
+            if self.pos == before {
+                self.pos += 1;
+            }
         }
         bc.chunk.ops.push(Op::Stop);
 
@@ -1449,7 +1453,11 @@ impl<'a> BodyCompiler<'a> {
         }
 
         while !p.is_eof() && !p.eat_sym("}") {
+            let before = p.pos;
             self.parse_stmt_or_label(p)?;
+            if p.pos == before {
+                p.pos += 1;
+            }
         }
         self.emit(Op::Return { has_value: false });
         Ok(())
@@ -1476,7 +1484,11 @@ impl<'a> BodyCompiler<'a> {
         }
         if p.eat_sym("{") {
             while !p.is_eof() && !p.eat_sym("}") {
+                let before = p.pos;
                 self.parse_stmt_or_label(p)?;
+                if p.pos == before {
+                    p.pos += 1;
+                }
             }
             return Ok(());
         }
@@ -1780,7 +1792,8 @@ impl<'a> BodyCompiler<'a> {
                     self.patch_jump(ft, body_start);
                 }
                 prev_case_miss = Some(miss_jump);
-            } else if p.eat_kw("default") && p.eat_sym(":") {
+            } else if p.check_kw("default") && matches!(&p.peek_at(1).kind, TokKind::Sym(s) if s == ":") {
+                p.pos += 2;
                 saw_default = true;
                 if let Some(miss) = prev_case_miss.take() {
                     let here = self.current_pc();
@@ -1792,9 +1805,15 @@ impl<'a> BodyCompiler<'a> {
                     self.patch_jump(ft, body_start);
                 }
             } else {
+                let before = p.pos;
                 self.parse_stmt_or_label(p)?;
-                // Se o proximo token for `case` ou `default`, salta o teste e cai direto no corpo!
-                if p.check_kw("case") || p.check_kw("default") {
+                if p.pos == before {
+                    p.pos += 1;
+                }
+                // Se o proximo token for `case` ou `default:`, salta o teste e cai direto no corpo!
+                let next_is_default_label = p.check_kw("default")
+                    && matches!(&p.peek_at(1).kind, TokKind::Sym(s) if s == ":");
+                if p.check_kw("case") || next_is_default_label {
                     pending_fallthrough = Some(self.emit(Op::Jump(0)));
                 }
             }
@@ -2274,7 +2293,17 @@ impl<'a> BodyCompiler<'a> {
                 }
             }
             _ => {
-                // Recuperacao segura para expressoes vazias residuais
+                // Recuperacao segura para expressoes vazias/simbolos inesperados
+                if !p.is_eof()
+                    && !p.check_sym(";")
+                    && !p.check_sym(")")
+                    && !p.check_sym("]")
+                    && !p.check_sym("}")
+                    && !p.check_sym(",")
+                    && !p.check_sym(":")
+                {
+                    p.pos += 1;
+                }
                 self.emit(Op::PushNone);
                 Ok(())
             }
