@@ -1,0 +1,31 @@
+# Instalar em havaianasdestruido/p2unrealscript/.github/workflows/notify-wasm.yml
+name: Notify Postal2WASM on script update
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  notify-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger repository_dispatch on havaianasdestruido/Postal2WASM
+        env:
+          WASM_DISPATCH_TOKEN: ${{ secrets.WASM_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$WASM_DISPATCH_TOKEN" ]; then
+            echo "::error::Secret WASM_DISPATCH_TOKEN nao configurado em p2unrealscript."
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${WASM_DISPATCH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/havaianasdestruido/Postal2WASM/dispatches \
+            -d "$(jq -nc \
+              --arg repo "$GITHUB_REPOSITORY" \
+              --arg ref "$GITHUB_REF_NAME" \
+              --arg sha "$GITHUB_SHA" \
+              '{event_type: "p2script-updated", client_payload: {fork_repo: $repo, fork_ref: $ref, fork_sha: $sha}}')"

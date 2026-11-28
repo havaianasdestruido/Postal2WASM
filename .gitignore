@@ -7,6 +7,14 @@ node_modules/
 dist/
 build/
 out/
+.build/
+
+# Fork checkout (CI)
+p2script/
+
+# Python
+__pycache__/
+*.py[cod]
 
 # IDE
 .vscode/
@@ -17,3 +25,4 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Monta o bundle estatico em `dist/` com nomes com hash, build-info.json e Service Worker."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def hashed_filename(path: Path, digest: str, length: int = 12) -> str:
+    return f"{path.stem}.{digest[:length]}{path.suffix}"
+
+
+def git_output(repo_dir: Path, *args: str) -> str | None:
+    if not repo_dir.exists():
+        return None
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        out = res.stdout.strip()
+        return out if out else None
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build Postal2WASM static Pages bundle.")
+    parser.add_argument("--repo-root", default=".", help="Raiz do repositorio Postal2WASM")
+    parser.add_argument("--web-dir", default="web", help="Pasta fonte web/")
+    parser.add_argument("--out-dir", default="dist", help="Pasta de saida dist/")
+    parser.add_argument("--wasm-file", default=None, help="Arquivo .wasm compilado (opcional)")
+    parser.add_argument("--scripts-dir", default=None, help="Pasta com artefatos de scripts")
+    parser.add_argument("--fork-dir", default="p2script", help="Checkout do fork p2unrealscript")
+    parser.add_argument("--wasm-repo", default=os.environ.get("GITHUB_REPOSITORY", "havaianasdestruido/Postal2WASM"))
+    parser.add_argument("--fork-repo", default="havaianasdestruido/p2unrealscript")
+    parser.add_argument("--fork-ref", default="master")
+    parser.add_argument("--trigger", default=os.environ.get("GITHUB_EVENT_NAME", "local"))
+    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
+    args = parser.parse_args()
+
+    repo_root = Path(args.repo_root).resolve()
+    web_dir = (repo_root / args.web_dir).resolve() if not Path(args.web_dir).is_absolute() else Path(args.web_dir)
+    out_dir = (repo_root / args.out_dir).resolve() if not Path(args.out_dir).is_absolute() else Path(args.out_dir)
+    fork_dir = (repo_root / args.fork_dir).resolve() if not Path(args.fork_dir).is_absolute() else Path(args.fork_dir)
+
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    precache_urls: list[str] = ["./", "./index.html", "./build-info.json"]
+    assets: dict[str, object] = {}
+
+    # 1. Runtime WASM com hash no nome
+    wasm_meta_tag = ""
+    if args.wasm_file:
+        wasm_src = Path(args.wasm_file)
+        if not wasm_src.is_absolute():
+            wasm_src = repo_root / wasm_src
+        if not wasm_src.is_file():
+            print(f"Erro: arquivo WASM nao encontrado: {wasm_src}", file=sys.stderr)
+            return 1
+        wasm_digest = sha256_file(wasm_src)
+        wasm_name = hashed_filename(Path("postal2_runtime.wasm"), wasm_digest)
+        shutil.copy2(wasm_src, out_dir / wasm_name)
+        assets["wasm"] = wasm_name
+        precache_urls.append(f"./{wasm_name}")
+        wasm_meta_tag = f'<meta name="p2-wasm" content="./{wasm_name}">\n'
+
+    # 2. Artefatos de scripts compilados/indexados com hash no nome
+    script_stats = None
+    script_assets: list[str] = []
+    if args.scripts_dir:
+        scripts_src = Path(args.scripts_dir)
+        if not scripts_src.is_absolute():
+            scripts_src = repo_root / scripts_src
+        if scripts_src.is_dir():
+            scripts_out = out_dir / "scripts"
+            scripts_out.mkdir(parents=True, exist_ok=True)
+            for item in sorted(scripts_src.iterdir()):
+                if not item.is_file():
+                    continue
+                if item.name == "scripts-index.json":
+                    try:
+                        script_stats = json.loads(item.read_text(encoding="utf-8"))
+                    except json.JSONDecodeError:
+                        pass
+                digest = sha256_file(item)
+                hashed_name = hashed_filename(item, digest)
+                shutil.copy2(item, scripts_out / hashed_name)
+                rel = f"scripts/{hashed_name}"
+                script_assets.append(rel)
+                precache_urls.append(f"./{rel}")
+    assets["scripts"] = script_assets
+
+    # 3. loader.js com hash no nome
+    loader_src = web_dir / "loader.js"
+    if not loader_src.is_file():
+        print(f"Erro: {loader_src} nao encontrado", file=sys.stderr)
+        return 1
+    loader_bytes = loader_src.read_bytes()
+    loader_digest = sha256_bytes(loader_bytes)
+    loader_name = hashed_filename(Path("loader.js"), loader_digest)
+    (out_dir / loader_name).write_bytes(loader_bytes)
+    assets["loader"] = loader_name
+    precache_urls.append(f"./{loader_name}")
+
+    # 4. index.html minimo apontando para loader.<hash>.js e meta p2-wasm
+    index_src = web_dir / "index.html"
+    if not index_src.is_file():
+        print(f"Erro: {index_src} nao encontrado", file=sys.stderr)
+        return 1
+    index_html = index_src.read_text(encoding="utf-8")
+    if wasm_meta_tag:
+        index_html = index_html.replace("</head>", f"{wasm_meta_tag}</head>", 1)
+    index_html, sub_count = re.subn(
+        r'src=(["\'])(?:\./)?loader\.js\1',
+        f'src="./{loader_name}"',
+        index_html,
+    )
+    if sub_count != 1:
+        print("Erro: nao foi possivel reescrever src do loader.js em web/index.html", file=sys.stderr)
+        return 1
+    (out_dir / "index.html").write_text(index_html, encoding="utf-8")
+
+    # 5. build-info.json (SHA do fork + repo WASM)
+    wasm_sha = git_output(repo_root, "rev-parse", "HEAD") or os.environ.get("GITHUB_SHA")
+    wasm_ref = os.environ.get("GITHUB_REF_NAME") or git_output(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
+    fork_sha = git_output(fork_dir, "rev-parse", "HEAD")
+    fork_commit_date = git_output(fork_dir, "show", "-s", "--format=%cI", "HEAD")
+
+    build_info: dict[str, object] = {
+        "wasmRepo": args.wasm_repo,
+        "wasmSha": wasm_sha,
+        "wasmShortSha": wasm_sha[:7] if wasm_sha else None,
+        "wasmRef": wasm_ref,
+        "forkRepo": args.fork_repo,
+        "forkSha": fork_sha,
+        "forkShortSha": fork_sha[:7] if fork_sha else None,
+        "forkRef": args.fork_ref,
+        "forkCommitDate": fork_commit_date,
+        "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "trigger": args.trigger,
+        "runId": args.run_id,
+        "assets": assets,
+    }
+    if script_stats is not None:
+        build_info["scriptStats"] = script_stats
+
+    build_info_text = json.dumps(build_info, indent=2, ensure_ascii=False) + "\n"
+    (out_dir / "build-info.json").write_text(build_info_text, encoding="utf-8")
+
+    # 6. Service Worker (stale-while-revalidate) com hash do build e manifest
+    sw_src = web_dir / "sw.js"
+    if not sw_src.is_file():
+        print(f"Erro: {sw_src} nao encontrado", file=sys.stderr)
+        return 1
+    build_digest = sha256_bytes((build_info_text + index_html).encode("utf-8"))[:12]
+    sw_text = sw_src.read_text(encoding="utf-8")
+    sw_text, hash_subs = re.subn(
+        r'/\*\s*__BUILD_HASH__\s*\*/\s*"[^"]*"',
+        json.dumps(build_digest),
+        sw_text,
+    )
+    sw_text, list_subs = re.subn(
+        r'/\*\s*__PRECACHE_URLS__\s*\*/\s*\[[^\]]*\]',
+        json.dumps(precache_urls),
+        sw_text,
+    )
+    if hash_subs != 1 or list_subs != 1:
+        print("Erro: placeholders __BUILD_HASH__ / __PRECACHE_URLS__ nao encontrados em web/sw.js", file=sys.stderr)
+        return 1
+    (out_dir / "sw.js").write_text(sw_text, encoding="utf-8")
+
+    # 7. .nojekyll para GitHub Pages
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    print(f"Bundle gerado em {out_dir} (buildHash={build_digest}, forkSha={fork_sha})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

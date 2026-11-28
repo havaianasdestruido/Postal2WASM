@@ -1,20 +1,26 @@
-//! `postal2-runtime` — esqueleto vazio do runtime nativo de Postal 2 para WASM.
+//! `postal2-runtime` — esqueleto do runtime nativo de Postal 2 para WASM.
 //!
-//! Fase 00: apenas a estrutura da crate existe. Nenhuma dependencia externa;
-//! compila em `wasm32-unknown-unknown` sem rede.
+//! Fases 00–01: crate sem dependencias externas que compila para
+//! `wasm32-unknown-unknown` e produz o artefato `.wasm` otimizado via `wasm-opt`
+//! no pipeline de CI/Pages.
 //!
 //! O runtime de verdade (VM de UnrealScript, renderer WebGPU via wgpu, audio,
 //! input, VFS de pacotes UE2) e implementado nas Phases 03-09 sobre este
 //! mesmo projeto (veja docs/adr/ADR-002).
 
-/// Placeholder: nao faz nada. Substituido pelo ponto de entrada real em
-//! fase 03 (canvas fullscreen + loop de jogo WebGPU).
-#[cfg(target_arch = "wasm32")]
-#[allow(dead_code)]
-fn _runtime_placeholder() {}
+/// Versao minima da ABI de placeholder exposta ao loader JS (Phase 01).
+/// Sera substituida pelas exportacoes `wasm-bindgen` na Phase 03.
+#[no_mangle]
+pub extern "C" fn postal2_runtime_version() -> u32 {
+    1
+}
 
-/// Entrada de conveniencia para alvos nativos durante o desenvolvimento
-/// local (nao usada no build para navegador).
-fn main() {
-    println!("postal2-runtime v0.0.0 (esqueleto fase 00) — sem implementacao ainda.");
+#[cfg(test)]
+mod tests {
+    use super::postal2_runtime_version;
+
+    #[test]
+    fn runtime_version_is_positive() {
+        assert_eq!(postal2_runtime_version(), 1);
+    }
 }
