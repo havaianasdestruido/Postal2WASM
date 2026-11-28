@@ -201,7 +201,7 @@ impl VirtualMachine {
     }
 
     /// Avanca o codigo de rotulo (`Begin:`) da thread de estado ativa de um objeto.
-    pub(crate) fn step_state_thread(
+    pub fn step_state_thread(
         &mut self,
         vfs: &mut Vfs,
         actor_id: ObjectId,

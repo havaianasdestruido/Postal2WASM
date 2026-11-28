@@ -535,6 +535,7 @@ pub fn build_upackage(
 
 #[cfg(test)]
 pub(crate) mod test_helpers {
+    #[allow(unused_imports)]
     pub use super::{build_upackage as build_minimal_package, write_compact_index, write_fstring};
 }
 
