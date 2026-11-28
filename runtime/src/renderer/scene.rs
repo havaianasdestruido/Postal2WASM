@@ -404,16 +404,30 @@ mod tests {
 
     #[test]
     fn cull_removes_behind_camera() {
-        let scene = Scene::demo();
-        let camera = Camera::new([0.0, 0.0, 200.0], (0, 0, 0));
-        let frustum = camera.frustum(16.0 / 9.0);
-        let visible = scene.cull(&frustum);
-        // A sala ao redor da camera: pelo menos as superficies estao visiveis.
-        assert!(!visible.is_empty());
-        // Camera olhando para -X (yaw 180): a sala atras some do culling.
-        let back = Camera::new([0.0, 0.0, 200.0], (0, 32768, 0));
+        // Cena sintetica: uma caixa a frente (+X) e outra atras (-X).
+        let mut scene = Scene::default();
+        let mesh = StaticMesh::build_box([100.0, 100.0, 100.0]);
+        let (verts, idx) = mesh.interleaved();
+        let (min, max) = mesh.bounds();
+        for x in [500.0f32, -500.0] {
+            let model = Mat4::translation([x, 0.0, 0.0]);
+            scene.meshes.push(DrawMesh::new(
+                verts.clone(),
+                idx.clone(),
+                CompiledMaterial::textured(1),
+                model,
+                Aabb::from_min_max(min, max).transform(&model),
+                MeshKind::Static,
+            ));
+        }
+        // Olhando para +X: so a caixa da frente.
+        let camera = Camera::new([0.0, 0.0, 0.0], (0, 0, 0));
+        let visible = scene.cull(&camera.frustum(16.0 / 9.0));
+        assert_eq!(visible, vec![0]);
+        // Yaw 180 (olhando para -X): so a caixa de tras.
+        let back = Camera::new([0.0, 0.0, 0.0], (0, 32768, 0));
         let visible_back = scene.cull(&back.frustum(16.0 / 9.0));
-        assert!(visible_back.len() < visible.len());
+        assert_eq!(visible_back, vec![1]);
     }
 
     #[test]

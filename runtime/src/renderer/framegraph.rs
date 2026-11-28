@@ -158,10 +158,15 @@ impl FrameGraph {
                 writes: vec![TargetKind::BloomA],
             });
         }
+        let composite_reads = if opts.bloom_enabled {
+            vec![TargetKind::SceneHdr, TargetKind::BloomA]
+        } else {
+            vec![TargetKind::SceneHdr]
+        };
         passes.push(PassDesc {
             name: "composite",
             kind: PassKind::Composite,
-            reads: vec![TargetKind::SceneHdr, TargetKind::BloomA],
+            reads: composite_reads,
             writes: vec![TargetKind::Surface],
         });
         passes.push(PassDesc {

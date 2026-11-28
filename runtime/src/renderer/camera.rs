@@ -266,7 +266,10 @@ mod tests {
         let cam = Camera::new([0.0, 0.0, 0.0], (0, 0, 0));
         let frustum = cam.frustum(1.0);
         assert!(frustum.test_sphere([10.0, 0.0, 0.0], 1.0));
-        assert!(frustum.test_sphere([0.0, 0.0, 0.0], 0.5));
+        // Exatamente no plano near (near = 1): a esfera ainda toca o frustum.
+        assert!(frustum.test_sphere([1.0, 0.0, 0.0], 0.5));
+        // Esfera envolvendo a camera fica atras do plano near: fora.
+        assert!(!frustum.test_sphere([0.0, 0.0, 0.0], 0.5));
         // Atras da camera: fora.
         assert!(!frustum.test_sphere([-10.0, 0.0, 0.0], 1.0));
         // Muito a esquerda: fora (FOV 90 => meia-largura a 10 un = 10).
