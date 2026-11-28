@@ -435,104 +435,108 @@ impl UPackage {
     }
 }
 
+/// Escreve `FCompactIndex` no formato binario UE2.
+pub fn write_compact_index(buf: &mut Vec<u8>, val: i32) {
+    let neg = val < 0;
+    let mut v = val.unsigned_abs();
+    let mut b0 = (v & 0x3F) as u8;
+    if neg {
+        b0 |= 0x80;
+    }
+    v >>= 6;
+    if v > 0 {
+        b0 |= 0x40;
+    }
+    buf.push(b0);
+    while v > 0 {
+        let mut b = (v & 0x7F) as u8;
+        v >>= 7;
+        if v > 0 {
+            b |= 0x80;
+        }
+        buf.push(b);
+    }
+}
+
+/// Escreve `FString` no formato binario UE2.
+pub fn write_fstring(buf: &mut Vec<u8>, s: &str) {
+    if s.is_empty() {
+        write_compact_index(buf, 0);
+        return;
+    }
+    let len = (s.len() + 1) as i32;
+    write_compact_index(buf, len);
+    buf.extend_from_slice(s.as_bytes());
+    buf.push(0);
+}
+
+/// Constroi um binario `UPackage` UE2 valido (usado por `.usa` SaveGame e testes de `.unr`).
+pub fn build_upackage(
+    names: &[&str],
+    imports: &[(i32, i32, i32, i32)],
+    exports: &[(i32, i32, i32, i32, &[u8])],
+) -> Vec<u8> {
+    let mut buf = vec![0u8; 64]; // header (56 bytes) + 1 generation (8 bytes)
+
+    let mut export_offsets = Vec::new();
+    for &(_, _, _, _, payload) in exports {
+        let off = buf.len() as i32;
+        buf.extend_from_slice(payload);
+        export_offsets.push((off, payload.len() as i32));
+    }
+
+    let name_offset = buf.len() as u32;
+    for name in names {
+        write_fstring(&mut buf, name);
+        buf.extend_from_slice(&0u32.to_le_bytes());
+    }
+
+    let import_offset = buf.len() as u32;
+    for &(cp, cn, pkg, obj) in imports {
+        write_compact_index(&mut buf, cp);
+        write_compact_index(&mut buf, cn);
+        buf.extend_from_slice(&pkg.to_le_bytes());
+        write_compact_index(&mut buf, obj);
+    }
+
+    let export_offset = buf.len() as u32;
+    for (i, &(cls, sup, pkg, obj, _)) in exports.iter().enumerate() {
+        write_compact_index(&mut buf, cls);
+        write_compact_index(&mut buf, sup);
+        buf.extend_from_slice(&pkg.to_le_bytes());
+        write_compact_index(&mut buf, obj);
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        let (off, sz) = export_offsets[i];
+        write_compact_index(&mut buf, sz);
+        if sz > 0 {
+            write_compact_index(&mut buf, off);
+        }
+    }
+
+    let mut hdr = Vec::with_capacity(64);
+    hdr.extend_from_slice(&UPACKAGE_MAGIC.to_le_bytes());
+    hdr.extend_from_slice(&128u16.to_le_bytes());
+    hdr.extend_from_slice(&28u16.to_le_bytes());
+    hdr.extend_from_slice(&1u32.to_le_bytes());
+    hdr.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    hdr.extend_from_slice(&name_offset.to_le_bytes());
+    hdr.extend_from_slice(&(exports.len() as u32).to_le_bytes());
+    hdr.extend_from_slice(&export_offset.to_le_bytes());
+    hdr.extend_from_slice(&(imports.len() as u32).to_le_bytes());
+    hdr.extend_from_slice(&import_offset.to_le_bytes());
+    hdr.extend_from_slice(&[0xAAu8; 16]);
+    hdr.extend_from_slice(&1u32.to_le_bytes());
+    hdr.extend_from_slice(&(exports.len() as u32).to_le_bytes());
+    hdr.extend_from_slice(&(names.len() as u32).to_le_bytes());
+
+    buf[..64].copy_from_slice(&hdr);
+    buf
+}
+
 #[cfg(test)]
 pub(crate) mod test_helpers {
-    pub fn write_compact_index(buf: &mut Vec<u8>, val: i32) {
-        let neg = val < 0;
-        let mut v = val.unsigned_abs();
-        let mut b0 = (v & 0x3F) as u8;
-        if neg {
-            b0 |= 0x80;
-        }
-        v >>= 6;
-        if v > 0 {
-            b0 |= 0x40;
-        }
-        buf.push(b0);
-        while v > 0 {
-            let mut b = (v & 0x7F) as u8;
-            v >>= 7;
-            if v > 0 {
-                b |= 0x80;
-            }
-            buf.push(b);
-        }
-    }
-
-    pub fn write_fstring(buf: &mut Vec<u8>, s: &str) {
-        if s.is_empty() {
-            write_compact_index(buf, 0);
-            return;
-        }
-        let len = (s.len() + 1) as i32;
-        write_compact_index(buf, len);
-        buf.extend_from_slice(s.as_bytes());
-        buf.push(0);
-    }
-
-    pub fn build_minimal_package(
-        names: &[&str],
-        imports: &[(i32, i32, i32, i32)],
-        exports: &[(i32, i32, i32, i32, &[u8])],
-    ) -> Vec<u8> {
-        let mut buf = vec![0u8; 64]; // header (56 bytes) + 1 generation (8 bytes)
-
-        // Payload first so we know serial offsets
-        let mut export_offsets = Vec::new();
-        for &(_, _, _, _, payload) in exports {
-            let off = buf.len() as i32;
-            buf.extend_from_slice(payload);
-            export_offsets.push((off, payload.len() as i32));
-        }
-
-        let name_offset = buf.len() as u32;
-        for name in names {
-            write_fstring(&mut buf, name);
-            buf.extend_from_slice(&0u32.to_le_bytes());
-        }
-
-        let import_offset = buf.len() as u32;
-        for &(cp, cn, pkg, obj) in imports {
-            write_compact_index(&mut buf, cp);
-            write_compact_index(&mut buf, cn);
-            buf.extend_from_slice(&pkg.to_le_bytes());
-            write_compact_index(&mut buf, obj);
-        }
-
-        let export_offset = buf.len() as u32;
-        for (i, &(cls, sup, pkg, obj, _)) in exports.iter().enumerate() {
-            write_compact_index(&mut buf, cls);
-            write_compact_index(&mut buf, sup);
-            buf.extend_from_slice(&pkg.to_le_bytes());
-            write_compact_index(&mut buf, obj);
-            buf.extend_from_slice(&0u32.to_le_bytes()); // object_flags
-            let (off, sz) = export_offsets[i];
-            write_compact_index(&mut buf, sz);
-            if sz > 0 {
-                write_compact_index(&mut buf, off);
-            }
-        }
-
-        // Write header at 0
-        let mut hdr = Vec::with_capacity(64);
-        hdr.extend_from_slice(&super::UPACKAGE_MAGIC.to_le_bytes());
-        hdr.extend_from_slice(&128u16.to_le_bytes()); // version
-        hdr.extend_from_slice(&28u16.to_le_bytes()); // licensee_version (Postal 2)
-        hdr.extend_from_slice(&1u32.to_le_bytes()); // package_flags
-        hdr.extend_from_slice(&(names.len() as u32).to_le_bytes());
-        hdr.extend_from_slice(&name_offset.to_le_bytes());
-        hdr.extend_from_slice(&(exports.len() as u32).to_le_bytes());
-        hdr.extend_from_slice(&export_offset.to_le_bytes());
-        hdr.extend_from_slice(&(imports.len() as u32).to_le_bytes());
-        hdr.extend_from_slice(&import_offset.to_le_bytes());
-        hdr.extend_from_slice(&[0xAAu8; 16]); // GUID
-        hdr.extend_from_slice(&1u32.to_le_bytes()); // gen_count
-        hdr.extend_from_slice(&(exports.len() as u32).to_le_bytes());
-        hdr.extend_from_slice(&(names.len() as u32).to_le_bytes());
-
-        buf[..64].copy_from_slice(&hdr);
-        buf
-    }
+    #[allow(unused_imports)]
+    pub use super::{build_upackage as build_minimal_package, write_compact_index, write_fstring};
 }
 
 #[cfg(test)]

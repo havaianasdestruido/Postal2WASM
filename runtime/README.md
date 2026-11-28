@@ -35,11 +35,18 @@ dependência externa. O CI compila com
 Decisões relacionadas: ADR-002 (Rust + wgpu), ADR-006 (sem fallback
 WebGL2 na Fase 03), ADR-007 (single-thread, sem SharedArrayBuffer/COOP/COEP).
 
-## Conteúdo planejado (phases 04–09)
+## Entregue nas Fases 04 e 05 (Pacotes UE2, VFS e Runtime/VM de UnrealScript)
 
-- `src/vm.rs` — VM de bytecode UnrealScript (Phase 05)
-- `src/natives.rs` — implementacao dos natives de Core/Engine e pacotes do Postal 2 (Phase 05)
+- `src/package/` — parser de `UPackage` UE2 (`BinaryReader`, tabelas de nomes, imports e exports), loaders (`Texture`, `StaticMesh`, `Mesh`/`Animation`, `Sound`, `Music`, `Level`, `Material`/`Shader`/`Combiner`, `Terrain`, `Prefab`) e serializador de pacotes (`build_upackage`).
+- `src/vfs.rs` — VFS case-insensitive em camadas (`ModsOpfs` → `SiteAssets` → `SiteScripts`) com deleção por tombstone (`delete`), leitura/escrita textual BOM-aware e manifesto de integridade FNV-1a.
+- `src/vm/` — VM completa de UnrealScript 2.x (Phase 05):
+  - `object.rs`, `value.rs`, `bytecode.rs` — `UObject`/`UClass`/`UState`/`UFunction`/`UProperty`, GC Mark-and-Sweep, coerções e matemática UE2 (vetores/rotators 65536 URU) e opcodes `EX_*`.
+  - `lexer.rs`, `compiler.rs` — compilador de `.uc` e loader de `.usir.json` para bytecode, suportando `defaultproperties` (`Begin Object`), `within`, `replication` (stub SP), `state`/`goto`/`latent`, `delegate`, `foreach` e `new(...)`.
+  - `natives.rs` — 100% dos 467 callables `native`/`intrinsic` do fork (`Core`, `Engine`, `FPSGame`, `BaseFX`, `Editor`, `UWeb`) + stubs externos `IpDrv` e `Window` (rastreados em `docs/natives.md` via `scripts/scan_natives.py`).
+  - `ini.rs`, `int_loc.rs`, `console.rs`, `savegame.rs`, `exec.rs` — `Postal2.ini`/`User.ini` e `.int` no VFS, `ConsoleCommand()`/`exec`, serialização `.usa` (`SaveGame`/`LoadGame`), `PostInitialize`, `boot_map_headless` e `Tick`.
+
+## Conteúdo planejado (phases 06–09)
+
 - `src/renderer.rs` — renderer WebGPU via wgpu (Phase 06)
 - `src/audio.rs` — Web Audio API (Phase 07)
 - `src/input.rs` — Pointer Lock, teclado, mouse, gamepad (Phase 07)
-- `src/vfs.rs` — leitura de pacotes UE2 + VFS em camadas (Phase 04, compartilhado com tools)

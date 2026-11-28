@@ -27,6 +27,7 @@ pub mod package;
 pub mod shapes;
 pub mod sizing;
 pub mod vfs;
+pub mod vm;
 
 #[cfg(target_arch = "wasm32")]
 mod app;
