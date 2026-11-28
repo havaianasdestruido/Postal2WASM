@@ -1428,7 +1428,11 @@ impl<'a> BodyCompiler<'a> {
         &mut self,
         p: &mut ClassParser<'_>,
     ) -> Result<(), String> {
-        while p.eat_kw("local") {
+        loop {
+            while p.eat_sym(";") {}
+            if !p.eat_kw("local") {
+                break;
+            }
             let base_ty = p.parse_param_type_spec(self.cls)?;
             loop {
                 let vname = p.expect_ident()?;
@@ -1759,9 +1763,7 @@ impl<'a> BodyCompiler<'a> {
     }
 
     fn parse_switch_stmt(&mut self, p: &mut ClassParser<'_>) -> Result<(), String> {
-        p.expect_sym("(")?;
         self.parse_expr(p)?;
-        p.expect_sym(")")?;
         p.expect_sym("{")?;
 
         self.loops.push(LoopContext {
