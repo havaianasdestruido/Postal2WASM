@@ -1612,8 +1612,9 @@ fn make_pipeline(
 ) -> wgpu::RenderPipeline {
     // O layout e copiado para dentro do pipeline pelo wgpu; o holder vive
     // ate o fim da chamada.
+    let has_layout = vertex_layout.is_some();
     let single = [vertex_layout];
-    let vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if vertex_layout.is_some() {
+    let vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if has_layout {
         &single
     } else {
         &[]

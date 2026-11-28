@@ -277,7 +277,8 @@ mod tests {
     fn point_light_attenuates_with_distance() {
         let light = DynamicLight::point([0.0, 0.0, 10.0], [1.0, 1.0, 1.0], 20.0, 1.0);
         let near = evaluate_light(&light, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
-        let far = evaluate_light(&light, [0.0, 0.0, -10.0], [0.0, 0.0, 1.0]);
+        // Dentro do raio (distancia 15 de 20), porem mais longe que o near.
+        let far = evaluate_light(&light, [0.0, 0.0, -5.0], [0.0, 0.0, 1.0]);
         assert!(near[0] > far[0] && far[0] > 0.0);
         // Fora do raio: zero.
         let out = evaluate_light(&light, [0.0, 0.0, -30.0], [0.0, 0.0, 1.0]);

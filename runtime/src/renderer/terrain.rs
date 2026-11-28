@@ -6,7 +6,7 @@
 //! (avaliado no fragment shader, `MaterialMode::Terrain`, a partir das 4
 //! regioes do atlas de texturas).
 
-use super::math::{vec3, vec3_normalize, Vec3};
+use super::math::{vec3, vec3_normalize};
 use crate::package::objects::TerrainData;
 
 /// Camada de textura do terreno (regiao do atlas).

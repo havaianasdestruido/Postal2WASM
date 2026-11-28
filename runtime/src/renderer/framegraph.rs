@@ -180,28 +180,41 @@ impl FrameGraph {
 
     /// Ordena os passes por dependencias (Kahn).
     ///
-    /// Um pass depende de outro quando le um target que o outro escreve.
-    /// Retorna os indices dos passes em ordem de execucao, ou `None` se
-    /// houver ciclo.
+    /// Um pass depende do **ultimo** pass que escreveu cada target que ele
+    /// le (produtor da versao lida). Anti-dependencias — um pass que le um
+    /// target antes de outro reescreve-lo — nao criam aresta, senao o
+    /// ping-pong do bloom (`A->B->A`) seria um ciclo falso.
+    ///
+    /// Retorna os indices dos passes em ordem de execucao, ou `None` quando
+    /// algum pass le um target que ninguem escreveu antes.
     pub fn topological_order(&self) -> Option<Vec<usize>> {
         let n = self.passes.len();
-        // deps[i] = passes que i depende (devem executar antes).
         let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+        // Ultimo escritor de cada target, na ordem declarada.
+        let mut last_writer: Vec<(TargetKind, usize)> = Vec::new();
         for i in 0..n {
-            for j in 0..n {
-                if i == j {
-                    continue;
-                }
-                let writes_j: Vec<TargetKind> = self.passes[j].writes.clone();
-                if self.passes[i]
-                    .reads
+            for read in &self.passes[i].reads {
+                let producer = last_writer
                     .iter()
-                    .any(|r| writes_j.contains(r))
-                {
-                    deps[i].push(j);
+                    .rev()
+                    .find(|(kind, _)| kind == read)
+                    .map(|(_, j)| *j);
+                match producer {
+                    Some(j) => {
+                        if !deps[i].contains(&j) {
+                            deps[i].push(j);
+                        }
+                    }
+                    // Leitura antes de qualquer escrita: grafo invalido.
+                    None => return None,
                 }
             }
+            for write in &self.passes[i].writes {
+                last_writer.push((*write, i));
+            }
         }
+        // Kahn (todas as arestas apontam para passes anteriores, entao o
+        // grafo e aciclico por construcao).
         let mut order = Vec::with_capacity(n);
         let mut done = vec![false; n];
         loop {
@@ -242,7 +255,7 @@ impl FrameGraph {
         }
         let order = self
             .topological_order()
-            .ok_or_else(|| "frame graph com ciclo de dependencias".to_string())?;
+            .ok_or_else(|| "frame graph invalido (leitura antes de escrita)".to_string())?;
         // Toda leitura deve ter um escritor anterior na ordem.
         let mut written: Vec<TargetKind> = Vec::new();
         for &idx in &order {

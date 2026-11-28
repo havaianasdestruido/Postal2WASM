@@ -142,7 +142,10 @@ impl Mat4 {
         Self { m }
     }
 
-    /// Projecao em perspectiva WebGPU (NDC `z` em `[0, 1]`).
+    /// Projecao em perspectiva WebGPU (NDC `z` em `[0, 1]`, right-handed).
+    ///
+    /// O espaco de vista (de [`Mat4::look_at`]) olha para `-Z`, entao pontos
+    /// na frente tem `z` negativo e sao mapeados para `[0, 1]`.
     ///
     /// `fov_y_rad` = campo de visao vertical em radianos.
     pub fn perspective(fov_y_rad: f32, aspect: f32, near: f32, far: f32) -> Self {
@@ -157,9 +160,11 @@ impl Mat4 {
         let mut m = [0.0f32; 16];
         m[0] = f / aspect;
         m[5] = f;
-        m[10] = far / (far - near);
-        m[11] = 1.0;
-        m[14] = -far * near / (far - near);
+        // Right-handed com profundidade em [0, 1] (convencao WebGPU):
+        // z=-near -> 0, z=-far -> 1.
+        m[10] = far / (near - far);
+        m[11] = -1.0;
+        m[14] = far * near / (near - far);
         Self { m }
     }
 
