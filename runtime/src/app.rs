@@ -266,7 +266,7 @@ impl State {
 
         self.poll_gamepad_gesture();
 
-        self.angle += dt * 0.9;
+        self.angle += (dt * 0.9) as f32;
         let triangle = shapes::rotated_triangle(&shapes::BASE_TRIANGLE, self.angle);
 
         // HUD so com ?debug; sem isso nenhum vertice de overlay e gerado.
