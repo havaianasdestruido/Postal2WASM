@@ -1,11 +1,11 @@
 //! VFS em camadas do Postal2WASM.
 //!
 //! Ordem de precedencia (maior -> menor):
-//! 1. `ModsOpfs` (mods do usuario em OPFS)
+//! 1. `ModsOpfs` (mods, saves e INIs gravaveis do usuario em OPFS)
 //! 2. `SiteAssets` (assets originais embarcados no deploy do site)
 //! 3. `SiteScripts` (scripts compilados/IR do site)
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VfsLayer {
@@ -25,9 +25,10 @@ impl VfsLayer {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Vfs {
     layers: [BTreeMap<String, Vec<u8>>; 3],
+    deleted: BTreeSet<String>,
 }
 
 impl Vfs {
@@ -44,44 +45,116 @@ impl Vfs {
 
     pub fn mount(&mut self, layer: VfsLayer, path: &str, data: Vec<u8>) {
         let key = Self::normalize_path(path);
+        if layer == VfsLayer::ModsOpfs {
+            self.deleted.remove(&key);
+        }
         self.layers[layer as usize].insert(key, data);
     }
 
-    pub fn read(&self, path: &str) -> Option<&[u8]> {
+    pub fn remove(&mut self, layer: VfsLayer, path: &str) -> Option<Vec<u8>> {
         let key = Self::normalize_path(path);
-        for layer in &self.layers {
-            if let Some(bytes) = layer.get(&key) {
-                return Some(bytes.as_slice());
-            }
+        self.layers[layer as usize].remove(&key)
+    }
+
+    /// Remove um arquivo visivel no VFS (apaga de `ModsOpfs` e oculta camadas inferiores se existirem).
+    pub fn delete(&mut self, path: &str) -> bool {
+        let key = Self::normalize_path(path);
+        let existed = self.exists_normalized(&key);
+        self.layers[VfsLayer::ModsOpfs as usize].remove(&key);
+        if self.layers[VfsLayer::SiteAssets as usize].contains_key(&key)
+            || self.layers[VfsLayer::SiteScripts as usize].contains_key(&key)
+        {
+            self.deleted.insert(key);
         }
-        None
+        existed
+    }
+
+    fn exists_normalized(&self, key: &str) -> bool {
+        if self.deleted.contains(key) && !self.layers[VfsLayer::ModsOpfs as usize].contains_key(key)
+        {
+            return false;
+        }
+        self.layers.iter().any(|l| l.contains_key(key))
+    }
+
+    pub fn read(&self, path: &str) -> Option<&[u8]> {
+        self.resolve_with_layer(path).map(|(_, bytes)| bytes)
     }
 
     pub fn resolve_with_layer(&self, path: &str) -> Option<(VfsLayer, &[u8])> {
         let key = Self::normalize_path(path);
-        for (idx, layer) in self.layers.iter().enumerate() {
-            if let Some(bytes) = layer.get(&key) {
+        if let Some(bytes) = self.layers[VfsLayer::ModsOpfs as usize].get(&key) {
+            return Some((VfsLayer::ModsOpfs, bytes.as_slice()));
+        }
+        if self.deleted.contains(&key) {
+            return None;
+        }
+        for idx in 1..self.layers.len() {
+            if let Some(bytes) = self.layers[idx].get(&key) {
                 return Some((VfsLayer::from_u8(idx as u8)?, bytes.as_slice()));
             }
         }
         None
     }
 
+    pub fn read_text(&self, path: &str) -> Option<String> {
+        let bytes = self.read(path)?;
+        Some(decode_text_bytes(bytes))
+    }
+
+    pub fn write_text(&mut self, layer: VfsLayer, path: &str, text: &str) {
+        self.mount(layer, path, text.as_bytes().to_vec());
+    }
+
     pub fn exists(&self, path: &str) -> bool {
-        self.read(path).is_some()
+        let key = Self::normalize_path(path);
+        self.exists_normalized(&key)
     }
 
     pub fn list(&self, prefix: &str) -> Vec<String> {
         let norm_prefix = Self::normalize_path(prefix);
         let mut out = BTreeMap::new();
-        for layer in &self.layers {
+        for (idx, layer) in self.layers.iter().enumerate() {
             for k in layer.keys() {
+                if idx > 0
+                    && self.deleted.contains(k)
+                    && !self.layers[VfsLayer::ModsOpfs as usize].contains_key(k)
+                {
+                    continue;
+                }
                 if k.starts_with(&norm_prefix) {
                     out.entry(k.clone()).or_insert(());
                 }
             }
         }
         out.into_keys().collect()
+    }
+}
+
+/// Decodifica texto UE2 (UTF-8 com/sem BOM, UTF-16LE/BE com BOM, fallback Latin-1).
+pub fn decode_text_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        if let Ok(s) = std::str::from_utf8(rest) {
+            return s.to_string();
+        }
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => bytes.iter().map(|&b| b as char).collect(),
     }
 }
 
@@ -107,5 +180,18 @@ mod tests {
         assert!(vfs.exists("MAPS/entry.unr"));
         assert!(!vfs.exists("maps/missing.unr"));
         assert_eq!(vfs.list("maps/"), vec!["maps/entry.unr".to_string()]);
+    }
+
+    #[test]
+    fn delete_and_remount_text_roundtrip() {
+        let mut vfs = Vfs::new();
+        vfs.write_text(VfsLayer::SiteAssets, "Save/Save0.usa", "preset");
+        assert!(vfs.exists("Save/Save0.usa"));
+        assert!(vfs.delete("save\\save0.usa"));
+        assert!(!vfs.exists("Save/Save0.usa"));
+        assert!(vfs.list("save/").is_empty());
+
+        vfs.write_text(VfsLayer::ModsOpfs, "Save/Save0.usa", "new_save");
+        assert_eq!(vfs.read_text("Save/Save0.usa").as_deref(), Some("new_save"));
     }
 }

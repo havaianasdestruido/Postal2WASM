@@ -169,15 +169,18 @@ jobs:
       - name: Verify compiled script IR coverage
         run: python3 scripts/verify_uscc.py p2script .build/scripts
 
+      - name: Verify Phase 05 native coverage report
+        run: python3 scripts/scan_natives.py p2script --check --doc docs/natives.md
+
       - name: Test runtime (host)
         run: |
           set -uo pipefail
           if cargo test --manifest-path runtime/Cargo.toml > /tmp/step.log 2>&1; then
-            tail -n 20 /tmp/step.log
+            tail -n 30 /tmp/step.log
           else
             status=$?
-            tail -n 60 /tmp/step.log
-            msg=$(tail -n 40 /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
+            tail -n 120 /tmp/step.log
+            msg=$(tail -n 50 /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
             echo "::error title=Test runtime (host) falhou::${msg}"
             exit $status
           fi
@@ -266,18 +269,13 @@ jobs:
           node --check /tmp/p2-glue-check.mjs
 
       - name: Upload GitHub Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
-    if: >-
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' ||
-       github.event_name == 'repository_dispatch' ||
-       github.event_name == 'schedule' ||
-       github.event_name == 'workflow_dispatch')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

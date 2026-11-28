@@ -139,12 +139,12 @@
 
 **Objetivo:** executar a lógica do jogo vinda dos scripts do fork.
 
-- [ ] Modelo de objetos: `UObject/UClass/UState/UFunction/UProperty`, GC, `defaultproperties`, herança, `config` (INI), `localized` (`.int`).
-- [ ] VM de bytecode: chamadas, `state`/`goto`/`latent`, `replication` (stub para single-player), `delegate`, `iterator`, `foreach`, `Spawn`/`Destroy`, timers, `Tick`.
-- [ ] **Natives:** implementar o que `Core`/`Engine`/`Fire`/`IpDrv`(stub)/`Window`/`UWindow` e pacotes do Postal 2 declaram como `native` — gerar a lista automaticamente varrendo os `.uc` do fork (`native`/`intrinsic`) e acompanhar cobertura em `docs/natives.md`.
-- [ ] Serialização: `SaveGame`/`LoadGame` compatível com o formato do jogo (Phase 09 consome).
-- [ ] Console/`exec` commands, `ConsoleCommand()` e INIs (`Postal2.ini`, `User.ini`) lidos/gravados no VFS.
-- [ ] Testes: executar `PostInitialize`, `GameInfo.InitGame`, `PlayerController` básico em modo headless.
+- [x] Modelo de objetos: `UObject/UClass/UState/UFunction/UProperty`, GC, `defaultproperties`, herança, `config` (INI), `localized` (`.int`).
+- [x] VM de bytecode: chamadas, `state`/`goto`/`latent`, `replication` (stub para single-player), `delegate`, `iterator`, `foreach`, `Spawn`/`Destroy`, timers, `Tick`.
+- [x] **Natives:** implementar o que `Core`/`Engine`/`Fire`/`IpDrv`(stub)/`Window`/`UWindow` e pacotes do Postal 2 declaram como `native` — gerar a lista automaticamente varrendo os `.uc` do fork (`native`/`intrinsic`) e acompanhar cobertura em `docs/natives.md`.
+- [x] Serialização: `SaveGame`/`LoadGame` compatível com o formato do jogo (Phase 09 consome).
+- [x] Console/`exec` commands, `ConsoleCommand()` e INIs (`Postal2.ini`, `User.ini`) lidos/gravados no VFS.
+- [x] Testes: executar `PostInitialize`, `GameInfo.InitGame`, `PlayerController` básico em modo headless.
 
 **Aceite:** relatório de cobertura de natives com 100% das chamadas alcançáveis em single-player implementadas; boot headless de um mapa sem exceções de script.
 
