@@ -1,0 +1,255 @@
+# PHASES.md — Postal 2 → WASM (nativo, estático, fullscreen)
+
+> Fonte dos scripts: <https://github.com/havaianasdestruido/p2unrealscript> (fork de `Kizoky/p2unrealscript`)
+> Destino: site estático no GitHub Pages, publicado **só** via GitHub Actions. O site contém **apenas o jogo em 100% fullscreen**.
+
+---
+
+## 0. Fatos que moldam o plano
+
+1. **O fork contém só UnrealScript (`.uc`)**, não o motor. As pastas `Core/`, `Engine/`, `Editor/` etc. são *declarações* de classes cujas funções `native` vivem em C++ no motor Unreal Engine 2 (fechado). Portanto, "port nativo para WASM" significa **reimplementar o runtime do UE2** (VM de UnrealScript + natives + renderer + áudio + input) em Rust/C++ → WASM.
+2. **Assets (`.utx`, `.usx`, `.uax`, `.ukx`, `.unr`, `.ogg`, etc.) são da Running With Scissors e não vão no repo nem no Pages.** O jogo lê os arquivos da cópia original do próprio jogador (ver Phase 04). Isso é a única interação fora do jogo e deve parecer parte dele (tela do jogo, sem "site").
+3. **Fullscreen exige gesto do usuário.** O navegador bloqueia fullscreen/pointer lock automáticos. A "tela de entrada" é o próprio canvas: qualquer clique/tecla/botão de controle entra em fullscreen.
+4. **Sincronia com o fork:** nenhum código de script é copiado para este repo. O CI sempre faz checkout do fork, compila e publica.
+
+## Visão geral
+
+| Fase | Nome | Resultado |
+|---|---|---|
+| 00 | Fundação e decisões | Repo, licenças, arquitetura, ADRs |
+| 01 | CI + Pages + sync com o fork | Deploy automático a cada push no fork |
+| 02 | Compilador de UnrealScript (CI) | `.uc` do fork → `.u` compilados |
+| 03 | Toolchain WASM + hello WebGPU | Canvas fullscreen rodando WASM |
+| 04 | Pacotes Unreal + VFS + assets do usuário | Lê `.u/.utx/.usx/.uax/.unr` via OPFS |
+| 05 | Runtime UnrealScript (VM) | Executa bytecode e natives de Core/Engine |
+| 06 | Renderer WebGPU | Mapas, meshes, materiais, luz, efeitos |
+| 07 | Áudio + input base + loop do jogo | WASD+mouse, som, tick estável |
+| 08 | Jogo jogável | Menu → mapa → gameplay completo |
+| 09 | Persistência + gamepad | Opções, keybinds, saves, mods, controles |
+| 10 | **Port nativo 100%** | Definition of Done completa |
+
+---
+
+## PHASE 00 — Fundação e decisões
+
+**Objetivo:** fechar o escopo e a arquitetura antes de escrever código.
+
+- [ ] Criar repo `postal2-wasm` (público) com `docs/adr/` para decisões.
+- [ ] ADR-001: **Caminho escolhido = reimplementar runtime UE2 nativamente em WASM** (descartar emulação x86/v86: não é "nativo" e é lenta).
+- [ ] ADR-002: linguagem do runtime — **Rust (`wasm32-unknown-unknown` + `wgpu`)** *ou* C++ (Emscripten). Recomendado: Rust + wgpu (WebGPU nativo, binários menores, `wasm-bindgen`/`web-sys` para APIs do navegador).
+- [ ] ADR-003: política de assets — **não hospedar assets da RWS**; o jogador fornece a própria cópia (Phase 04).
+- [ ] ADR-004: política de sync com o fork (Phase 01).
+- [ ] ADR-005: versão alvo — Postal 2 (UE 2.x, Share the Pain/Apocalypse Weekend/Paradise Lost: decidir o que entra; base = o que o fork cobre).
+- [ ] Layout do repo:
+  ```
+  /runtime/        # Rust: engine, VM, renderer, áudio, input (→ WASM)
+  /tools/uscc/     # compilador UnrealScript (roda no CI)
+  /web/            # index.html mínimo + loader JS (sem UI de site)
+  /scripts/        # CI helpers
+  /.github/workflows/
+  /docs/adr/
+  ```
+- [ ] Definir "gate de compatibilidade": mapas e sons originais devem carregar com os `.u` compilados do fork.
+
+**Aceite:** ADRs 001–005 commitados; repo com estrutura vazia mas buildável.
+
+---
+
+## PHASE 01 — CI, GitHub Pages e sync com o fork
+
+**Objetivo:** todo push no fork vira um deploy novo, sem intervenção manual.
+
+- [ ] Workflow `build-deploy.yml` no repo WASM, com gatilhos:
+  - `repository_dispatch` (tipo `p2script-updated`) — disparado pelo fork;
+  - `schedule` (cron, ex.: a cada 6 h) — rede de segurança;
+  - `workflow_dispatch` e `push` no próprio repo.
+- [ ] Passo de checkout do fork:
+  ```yaml
+  - uses: actions/checkout@v4
+    with:
+      repository: havaianasdestruido/p2unrealscript
+      ref: master
+      path: p2script
+  ```
+- [ ] Workflow `notify-wasm.yml` **no fork** (`on: push` em `master`) que envia `repository_dispatch` ao repo WASM usando fine-grained PAT (`secrets.WASM_DISPATCH_TOKEN`, permissão só de *Contents: write* / dispatch no repo WASM).
+- [ ] Gravar SHA do fork usado no build em `build-info.json` (visível só em debug/console, não na UI).
+- [ ] Deploy com `actions/upload-pages-artifact` + `actions/deploy-pages` (Pages source = GitHub Actions).
+- [ ] Cache: `actions/cache` para toolchain Rust, `wasm-opt` e artefatos de compilação dos scripts (chave = hash do fork).
+- [ ] Arquivos com **hash no nome** + `service worker` com estratégia *stale-while-revalidate* para que o jogador receba a versão nova após o deploy.
+- [ ] `index.html` mínimo: `<canvas>` 100vw × 100vh, `margin:0`, `overflow:hidden`, **sem** título visível, header, footer, links ou texto.
+
+**Aceite:** editar um `.uc` no fork → em minutos o Pages publica nova versão; `build-info.json` mostra o novo SHA.
+
+---
+
+## PHASE 02 — Compilador de UnrealScript no CI
+
+**Objetivo:** transformar os `.uc` do fork em pacotes `.u` consumíveis pelo runtime.
+
+- [ ] Inventariar o fork: ordem de dependência dos pacotes (`Core → Engine → … → Postal2Game → AW*`), arquivos `Classes/*.uc`, `.int`, `.ini`, `#exec` directives.
+- [ ] Implementar `uscc` (Rust): lexer/parser de UnrealScript 2.x, resolução de classes, `defaultproperties`, `replication`, `states`, `latent`, `native` declarations.
+- [ ] Geração de bytecode compatível com o formato de export de pacote UE2 (tokens `EX_*`), tabela de nomes/imports/exports.
+- [ ] Tratar `#exec` (importação de assets): em modo CI, **registrar referências** (nome/grupo/pacote) sem embutir assets, resolvendo-as em runtime contra os pacotes originais do jogador.
+- [ ] Alternativa/fallback documentada: se o compilador completo atrasar, gerar um **IR próprio** (AST serializado) e executá-lo no runtime (Phase 05) — mantendo o `.uc` como fonte da verdade.
+- [ ] Suite de testes: compilar o fork inteiro e comparar tabelas de exports/classes com os `.u` originais (diff por nome de classe/propriedade/função).
+- [ ] Integrar `uscc` ao workflow (Phase 01); falhas de compilação **quebram o deploy** e mostram o arquivo/linha do fork.
+
+**Aceite:** CI produz todos os pacotes de script do fork; 100% das classes do fork compilam; relatório de diferenças vs. originais sem divergências bloqueantes.
+
+---
+
+## PHASE 03 — Toolchain WASM + "hello WebGPU" fullscreen
+
+**Objetivo:** esqueleto do runtime rodando no navegador.
+
+- [ ] Crate `runtime` com `wasm-bindgen`, `wgpu` (backend WebGPU), `web-sys`.
+- [ ] Build no CI: `cargo build --release --target wasm32-unknown-unknown` + `wasm-bindgen` + `wasm-opt -O3`.
+- [ ] Fullscreen: entrar no primeiro gesto (clique/tecla/botão de gamepad) com `requestFullscreen()`; `Pointer Lock` em seguida; reentrar ao perder (`fullscreenchange`).
+- [ ] Redimensionamento correto (`devicePixelRatio`, `ResizeObserver`), `visibilitychange` (pausar).
+- [ ] Triângulo/quad com WebGPU; detecção de WebGPU ausente → **mensagem dentro do canvas** (sem página extra) + fallback WebGL2 *opcional* (decisão em ADR).
+- [ ] Threads: avaliar `SharedArrayBuffer` + Web Workers (exige COOP/COEP; GitHub Pages **não** permite headers custom → usar service worker `coi-serviceworker` ou desenhar para single-thread + workers sem SAB). Registrar em ADR.
+- [ ] Métricas: FPS/frame time via `?debug` (invisível por padrão).
+
+**Aceite:** abrir a URL → clique → fullscreen 100% com render WebGPU a 60 fps.
+
+---
+
+## PHASE 04 — Pacotes Unreal, VFS e assets do usuário
+
+**Objetivo:** ler o formato de pacotes UE2 e ter um sistema de arquivos virtual persistente.
+
+- [ ] Parser de `UPackage` (header, name/import/export tables, versão de licença, compressão).
+- [ ] Loaders de objetos: `Texture` (DXT/P8/RGBA), `StaticMesh`, `Mesh`/`Animation` (`.ukx`), `Sound` (`.uax`), `Music`, `Level` (`.unr`: BSP, actors, zones), `Material`/`Shader`/`Combiner`, `Terrain`, `Prefab`.
+- [ ] **VFS** em camadas: `[mods (OPFS)] → [jogo do usuário (OPFS)] → [scripts compilados do site]`.
+- [ ] **Importação do jogo do usuário:** primeira execução mostra, *dentro do canvas e com a identidade visual do jogo*, uma tela de seleção ("Selecione a pasta do Postal 2") via `showDirectoryPicker()` (fallback: `<input webkitdirectory>` / arrastar e soltar). Copia para **OPFS** uma única vez, com barra de progresso desenhada no canvas.
+- [ ] Validação (tamanhos/hash conhecidos) para avisar sobre arquivos faltando.
+- [ ] Streaming/lazy load de pacotes grandes; `Worker` dedicado para I/O e descompressão.
+- [ ] Cota: `navigator.storage.persist()` e `estimate()`.
+
+**Aceite:** com a cópia do usuário importada, o runtime abre qualquer `.unr` e lista seus objetos; reabrir o site não pede a pasta de novo.
+
+---
+
+## PHASE 05 — Runtime de UnrealScript (VM)
+
+**Objetivo:** executar a lógica do jogo vinda dos scripts do fork.
+
+- [ ] Modelo de objetos: `UObject/UClass/UState/UFunction/UProperty`, GC, `defaultproperties`, herança, `config` (INI), `localized` (`.int`).
+- [ ] VM de bytecode: chamadas, `state`/`goto`/`latent`, `replication` (stub para single-player), `delegate`, `iterator`, `foreach`, `Spawn`/`Destroy`, timers, `Tick`.
+- [ ] **Natives:** implementar o que `Core`/`Engine`/`Fire`/`IpDrv`(stub)/`Window`/`UWindow` e pacotes do Postal 2 declaram como `native` — gerar a lista automaticamente varrendo os `.uc` do fork (`native`/`intrinsic`) e acompanhar cobertura em `docs/natives.md`.
+- [ ] Serialização: `SaveGame`/`LoadGame` compatível com o formato do jogo (Phase 09 consome).
+- [ ] Console/`exec` commands, `ConsoleCommand()` e INIs (`Postal2.ini`, `User.ini`) lidos/gravados no VFS.
+- [ ] Testes: executar `PostInitialize`, `GameInfo.InitGame`, `PlayerController` básico em modo headless.
+
+**Aceite:** relatório de cobertura de natives com 100% das chamadas alcançáveis em single-player implementadas; boot headless de um mapa sem exceções de script.
+
+---
+
+## PHASE 06 — Renderer WebGPU
+
+**Objetivo:** visual fiel ao jogo original.
+
+- [ ] Pipeline base: frame graph, bind groups, buffers, depth, MSAA opcional.
+- [ ] **BSP** (superfícies, zonas, portais/visibilidade), **lightmaps**, luzes dinâmicas, fog de zona.
+- [ ] **Static meshes**, **skeletal meshes** (skinning em GPU), animações, `AttachToBone`, ragdoll hook (Phase 08).
+- [ ] **Materiais UE2:** `Texture`, `Combiner`, `Shader`, `FinalBlend`, `TexPanner/Rotator/Scaler/Oscillator`, `ColorModifier`, `Cubemap`, `ProjectorMaterial`.
+- [ ] **Terrain**, **Emitters/partículas**, sprites, decals/projectors (sangue!), corona, skybox/zonas de céu.
+- [ ] Pós-processo: bloom/blur de dano, tela de morte, efeitos de substâncias (cenas do Postal 2).
+- [ ] Shaders **WGSL** (traduzir fixed-function do UE2 para WGSL).
+- [ ] HUD/canvas 2D: `Canvas.DrawTile/DrawText`, fontes UE2, escala por resolução/aspect ratio.
+- [ ] Opções: resolução interna, FOV, VSync, qualidade (persistidas na Phase 09).
+
+**Aceite:** mapa inicial renderiza com paridade visual aceitável vs. original; ≥ 60 fps em GPU integrada moderna em 1080p.
+
+---
+
+## PHASE 07 — Áudio, input base e loop do jogo
+
+**Objetivo:** jogo "sentível" com teclado e mouse.
+
+- [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
+- [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
+- [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
+- [ ] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
+- [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
+- [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+
+**Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
+
+---
+
+## PHASE 08 — Jogo jogável de ponta a ponta
+
+**Objetivo:** do menu ao fim de um dia de jogo.
+
+- [ ] Shell/UWindow: menu principal, opções, carregar/salvar, créditos funcionando sobre o renderer 2D.
+- [ ] Transição de mapas (`ClientTravel`/`Level change`), carregamento com tela do jogo.
+- [ ] IA (`AIPack`, `People`, `BasePeople`, `AWPawns`), navegação (`NavigationPoint`/pathnodes), percepção, diálogos.
+- [ ] Armas/inventário (`Inventory`, `AWInventory`, `AWPStuff*`), projéteis, gás, fogo, mijo, gatos, etc.
+- [ ] Física: `Karma`/ragdoll (reimplementar com um motor WASM leve — ex.: Rapier) ou fallback documentado; colisão de movimento, escadas, água, fogo.
+- [ ] Cutscenes/Matinee (`InterpolationPoint`), vídeo/intro se aplicável.
+- [ ] Missões (Segunda a Domingo), economia, lojas, cheats do jogo.
+- [ ] Testes de regressão automatizados no CI: **headless smoke test** (Playwright + Chromium com WebGPU/SwiftShader) que carrega mapa de teste e valida N frames sem erro.
+
+**Aceite:** completar a Segunda-feira sem crashes nem soft-locks; todas as classes do fork usadas na campanha exercitadas.
+
+---
+
+## PHASE 09 — Persistência e gamepad
+
+**Objetivo:** nada se perde ao fechar a aba; controles completos.
+
+### Persistência (OPFS/IndexedDB)
+- [ ] **Opções do menu** (vídeo, áudio, jogo, mouse, idioma) → gravadas em `Postal2.ini`/`User.ini` virtuais no OPFS, aplicadas no boot.
+- [ ] **Keybinds** (teclado/mouse/gamepad) → persistidos por perfil; migração de versão.
+- [ ] **Saves** (slots + autosave) → OPFS; exportar/importar `.zip` via atalho **dentro do jogo** (sem UI de site).
+- [ ] **Mods:** pasta `Mods/` no OPFS (importável por seletor/arrastar-e-soltar *no canvas*); ordem de carga, ativar/desativar no menu do jogo; suporte a `.u/.utx/.usx/.uax/.unr/.int/.ini`; **mods sobrescrevem** o VFS na camada superior; checagem de compatibilidade e fallback seguro se um mod quebrar o boot (modo seguro).
+- [ ] `navigator.storage.persist()`; versão de esquema de armazenamento + migrações; "Resetar dados" só pelo menu do jogo.
+
+### Gamepad
+- [ ] Gamepad API com mapeamento **standard**; detecção de **Xbox** vs **PlayStation** (DualShock 4/DualSense) por `id`/`vendor`.
+- [ ] **Presets mudáveis:** `Xbox` e `PlayStation`, trocáveis no menu (glifos/nomes dos botões mudam: A/B/X/Y ↔ ✕/○/□/△, LB/RB ↔ L1/R1, LT/RT ↔ L2/R2). Padrão = auto-detectado; escolha do jogador persiste.
+- [ ] Sticks com deadzone configurável, curvas de resposta, sensibilidade separada; gatilhos analógicos; D-Pad; touchpad do DualSense (opcional).
+- [ ] **Rumble** (`vibrationActuator`), quando suportado.
+- [ ] Mapeamento padrão: LS mover, RS mirar, RT atirar, LT mirar/secundário, A/✕ pular, B/○ agachar, X/□ usar/recarregar, Y/△ trocar arma, bumpers, Start = menu.
+- [ ] **Rebind completo** de botões, sem conflitos, persistido por preset.
+- [ ] Navegação de menu por gamepad (D-Pad/stick + confirmar/voltar).
+- [ ] Reconexão a quente, múltiplos controles (usar o primeiro ativo), alternância automática teclado ↔ controle.
+
+**Aceite:** fechar e reabrir o navegador preserva opções, keybinds, saves e mods; jogar uma fase inteira só com controle Xbox e outra só com PlayStation.
+
+---
+
+## PHASE 10 — Port nativo 100% (Definition of Done)
+
+**Objetivo:** o jogo completo, nativamente em WASM, estável e atualizado automaticamente a partir do fork.
+
+### Checklist final
+- [ ] **100% nativo WASM:** nenhum emulador de CPU, nenhum binário original do motor; apenas runtime próprio + scripts do fork compilados no CI.
+- [ ] **Sync:** qualquer commit em `havaianasdestruido/p2unrealscript` (`master`) é refletido no site automaticamente (Phase 01); build quebra visivelmente se o script não compilar.
+- [ ] **Site = só o jogo:** nenhuma página, texto, menu, rodapé ou link; canvas em 100% da tela, fullscreen no primeiro gesto.
+- [ ] **WebGPU** como renderer principal, com tela de erro *dentro do canvas* se indisponível.
+- [ ] **WASD + mouse** completos e rebindáveis.
+- [ ] **Gamepad** Xbox e PlayStation, **presets alternáveis**, rebind, rumble, navegação de menu.
+- [ ] **Persistência:** mods, opções do menu, keybinds, saves, preset de controle — tudo no OPFS, com migração de versão.
+- [ ] **Campanha completa** jogável (Segunda → Domingo) + expansões decididas na ADR-005.
+- [ ] **Desempenho:** ≥ 60 fps em 1080p (GPU integrada recente), tempo de boot < 10 s após primeira importação, tamanho do WASM otimizado (`wasm-opt`, brotli pelo Pages).
+- [ ] **Estabilidade:** smoke tests Playwright no CI em Chromium (WebGPU); matriz manual Chrome/Edge/Firefox/Safari documentada.
+- [ ] **Acessibilidade e robustez:** `prefers-reduced-motion`/legendas se o jogo tiver, recuperação de contexto perdido da GPU, aba em segundo plano pausa.
+- [ ] **Jurídico:** README com aviso de que nenhum asset do jogo é distribuído; jogador usa a própria cópia; créditos à Running With Scissors e ao upstream `Kizoky/p2unrealscript`.
+- [ ] **Release:** tag `v1.0.0`, changelog gerado do histórico do fork + repo WASM.
+
+**Aceite final:** abrir a URL em máquina limpa → importar a pasta do jogo uma vez → clique → fullscreen → jogar a campanha com teclado/mouse **ou** controle Xbox/PlayStation; fechar e reabrir mantém tudo; um commit novo no fork aparece no jogo sem intervenção.
+
+---
+
+## Riscos principais
+
+| Risco | Impacto | Mitigação |
+|---|---|---|
+| UE2 é fechado; natives precisam ser reimplementadas | Muito alto | Cobertura de natives guiada por varredura automática do fork (Phase 05) |
+| Compatibilidade entre `.u` recompilados e mapas/assets originais | Alto | Gate de compatibilidade na Phase 02; fallback IR |
+| Física Karma/ragdoll | Médio | Rapier/WASM ou fallback simplificado |
+| GitHub Pages sem headers COOP/COEP | Médio | Single-thread por padrão; service worker se SAB for necessário |
+| WebGPU não disponível em todos os navegadores | Médio | Mensagem no canvas + fallback WebGL2 opcional (ADR) |
+| Direitos sobre assets | Alto | Assets sempre do usuário, nunca no repo/Pages |
