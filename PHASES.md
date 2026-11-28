@@ -8,7 +8,7 @@
 ## 0. Fatos que moldam o plano
 
 1. **O fork contém só UnrealScript (`.uc`)**, não o motor. As pastas `Core/`, `Engine/`, `Editor/` etc. são *declarações* de classes cujas funções `native` vivem em C++ no motor Unreal Engine 2 (fechado). Portanto, "port nativo para WASM" significa **reimplementar o runtime do UE2** (VM de UnrealScript + natives + renderer + áudio + input) em Rust/C++ → WASM.
-2. **Assets (`.utx`, `.usx`, `.uax`, `.ukx`, `.unr`, `.ogg`, etc.) são da Running With Scissors e não vão no repo nem no Pages.** O jogo lê os arquivos da cópia original do próprio jogador (ver Phase 04). Isso é a única interação fora do jogo e deve parecer parte dele (tela do jogo, sem "site").
+2. **Os assets do jogo vão empacotados com o site.** Pacotes (`.utx`, `.usx`, `.uax`, `.ukx`, `.unr`, `.ogg`, etc.) são servidos pelo próprio deploy e **o jogador não precisa ter nem fornecer nenhuma cópia do Postal 2** (ver Phase 04). Consequência: o repo/Pages passa a distribuir conteúdo da Running With Scissors — se houver DMCA, o repo é removido do GitHub (ver *Jurídico e DMCA*).
 3. **Fullscreen exige gesto do usuário.** O navegador bloqueia fullscreen/pointer lock automáticos. A "tela de entrada" é o próprio canvas: qualquer clique/tecla/botão de controle entra em fullscreen.
 4. **Sincronia com o fork:** nenhum código de script é copiado para este repo. O CI sempre faz checkout do fork, compila e publica.
 
@@ -20,7 +20,7 @@
 | 01 | CI + Pages + sync com o fork | Deploy automático a cada push no fork |
 | 02 | Compilador de UnrealScript (CI) | `.uc` do fork → `.u` compilados |
 | 03 | Toolchain WASM + hello WebGPU | Canvas fullscreen rodando WASM |
-| 04 | Pacotes Unreal + VFS + assets do usuário | Lê `.u/.utx/.usx/.uax/.unr` via OPFS |
+| 04 | Pacotes Unreal + VFS + assets embarcados | Lê `.u/.utx/.usx/.uax/.unr` do site, cacheados em OPFS |
 | 05 | Runtime UnrealScript (VM) | Executa bytecode e natives de Core/Engine |
 | 06 | Renderer WebGPU | Mapas, meshes, materiais, luz, efeitos |
 | 07 | Áudio + input base + loop do jogo | WASD+mouse, som, tick estável |
@@ -37,7 +37,7 @@
 - [ ] Criar repo `postal2-wasm` (público) com `docs/adr/` para decisões.
 - [ ] ADR-001: **Caminho escolhido = reimplementar runtime UE2 nativamente em WASM** (descartar emulação x86/v86: não é "nativo" e é lenta).
 - [ ] ADR-002: linguagem do runtime — **Rust (`wasm32-unknown-unknown` + `wgpu`)** *ou* C++ (Emscripten). Recomendado: Rust + wgpu (WebGPU nativo, binários menores, `wasm-bindgen`/`web-sys` para APIs do navegador).
-- [ ] ADR-003: política de assets — **não hospedar assets da RWS**; o jogador fornece a própria cópia (Phase 04).
+- [ ] ADR-003: política de assets — **assets empacotados no bundle do site** (nenhuma cópia do jogo exigida do jogador). Registrar explicitamente a consequência legal: se houver DMCA, o repo é removido do GitHub.
 - [ ] ADR-004: política de sync com o fork (Phase 01).
 - [ ] ADR-005: versão alvo — Postal 2 (UE 2.x, Share the Pain/Apocalypse Weekend/Paradise Lost: decidir o que entra; base = o que o fork cobre).
 - [ ] Layout do repo:
@@ -89,7 +89,7 @@
 - [ ] Inventariar o fork: ordem de dependência dos pacotes (`Core → Engine → … → Postal2Game → AW*`), arquivos `Classes/*.uc`, `.int`, `.ini`, `#exec` directives.
 - [ ] Implementar `uscc` (Rust): lexer/parser de UnrealScript 2.x, resolução de classes, `defaultproperties`, `replication`, `states`, `latent`, `native` declarations.
 - [ ] Geração de bytecode compatível com o formato de export de pacote UE2 (tokens `EX_*`), tabela de nomes/imports/exports.
-- [ ] Tratar `#exec` (importação de assets): em modo CI, **registrar referências** (nome/grupo/pacote) sem embutir assets, resolvendo-as em runtime contra os pacotes originais do jogador.
+- [ ] Tratar `#exec` (importação de assets): em modo CI, **registrar referências** (nome/grupo/pacote) sem embutir assets no `.u`, resolvendo-as em runtime contra os pacotes originais embarcados no site (Phase 04).
 - [ ] Alternativa/fallback documentada: se o compilador completo atrasar, gerar um **IR próprio** (AST serializado) e executá-lo no runtime (Phase 05) — mantendo o `.uc` como fonte da verdade.
 - [ ] Suite de testes: compilar o fork inteiro e comparar tabelas de exports/classes com os `.u` originais (diff por nome de classe/propriedade/função).
 - [ ] Integrar `uscc` ao workflow (Phase 01); falhas de compilação **quebram o deploy** e mostram o arquivo/linha do fork.
@@ -110,23 +110,26 @@
 - [ ] Threads: avaliar `SharedArrayBuffer` + Web Workers (exige COOP/COEP; GitHub Pages **não** permite headers custom → usar service worker `coi-serviceworker` ou desenhar para single-thread + workers sem SAB). Registrar em ADR.
 - [ ] Métricas: FPS/frame time via `?debug` (invisível por padrão).
 
-**Aceite:** abrir a URL → clique → fullscreen 100% com render WebGPU a 60 fps.
+**Aceite:** abrir a URL → fullscreen 100% com render WebGPU a 60 fps, **sem nenhum pedido de arquivos ao usuário**.
 
 ---
 
-## PHASE 04 — Pacotes Unreal, VFS e assets do usuário
+## PHASE 04 — Pacotes Unreal, VFS e assets empacotados
 
-**Objetivo:** ler o formato de pacotes UE2 e ter um sistema de arquivos virtual persistente.
+**Objetivo:** ler o formato de pacotes UE2 e servir os assets **já embarcados no site**, sem pedir nada ao usuário.
 
 - [ ] Parser de `UPackage` (header, name/import/export tables, versão de licença, compressão).
 - [ ] Loaders de objetos: `Texture` (DXT/P8/RGBA), `StaticMesh`, `Mesh`/`Animation` (`.ukx`), `Sound` (`.uax`), `Music`, `Level` (`.unr`: BSP, actors, zones), `Material`/`Shader`/`Combiner`, `Terrain`, `Prefab`.
-- [ ] **VFS** em camadas: `[mods (OPFS)] → [jogo do usuário (OPFS)] → [scripts compilados do site]`.
-- [ ] **Importação do jogo do usuário:** primeira execução mostra, *dentro do canvas e com a identidade visual do jogo*, uma tela de seleção ("Selecione a pasta do Postal 2") via `showDirectoryPicker()` (fallback: `<input webkitdirectory>` / arrastar e soltar). Copia para **OPFS** uma única vez, com barra de progresso desenhada no canvas.
-- [ ] Validação (tamanhos/hash conhecidos) para avisar sobre arquivos faltando.
+- [ ] **VFS** em camadas: `[mods (OPFS)] → [assets embarcados do site] → [scripts compilados do site]`.
+- [ ] **Assets empacotados no deploy:** os pacotes originais são versionados/fornecidos ao build e publicados como parte do artefato do Pages (com hash no nome). **Não existe tela de seleção de pasta, nem `showDirectoryPicker()`, nem seletor de arquivos** — o jogo começa a partir dos próprios assets.
+- [ ] Estratégia de entrega: assets **não** entram inline no WASM; são buscados por `fetch` do mesmo origin, com cache HTTP + `service worker` (Phase 01) para que a primeira carga baixe e as seguintes saiam do cache.
+- [ ] Cache local em **OPFS/`CacheStorage`** com barra de progresso desenhada no canvas **apenas** na primeira visita (download do site, não importação do usuário); reabrir não baixa de novo.
+- [ ] Validação de integridade do pacote publicado (tamanhos/hashes) para detectar artefato corrompido no deploy e falhar cedo com erro *dentro do canvas*.
 - [ ] Streaming/lazy load de pacotes grandes; `Worker` dedicado para I/O e descompressão.
 - [ ] Cota: `navigator.storage.persist()` e `estimate()`.
+- [ ] **Jurídico:** registrar em `docs/` a origem dos assets empacotados, o aviso de que a distribuição é da Running With Scissors e o procedimento de remoção do repo em caso de DMCA (ver *Jurídico e DMCA*).
 
-**Aceite:** com a cópia do usuário importada, o runtime abre qualquer `.unr` e lista seus objetos; reabrir o site não pede a pasta de novo.
+**Aceite:** abrir a URL numa máquina limpa (navegador sem dados anteriores) carrega o jogo direto dos assets embarcados, abre qualquer `.unr` e lista seus objetos, **sem nenhuma interação do usuário além do gesto de fullscreen**; reabrir o site não rebaixa os pacotes.
 
 ---
 
@@ -233,13 +236,13 @@
 - [ ] **Gamepad** Xbox e PlayStation, **presets alternáveis**, rebind, rumble, navegação de menu.
 - [ ] **Persistência:** mods, opções do menu, keybinds, saves, preset de controle — tudo no OPFS, com migração de versão.
 - [ ] **Campanha completa** jogável (Segunda → Domingo) + expansões decididas na ADR-005.
-- [ ] **Desempenho:** ≥ 60 fps em 1080p (GPU integrada recente), tempo de boot < 10 s após primeira importação, tamanho do WASM otimizado (`wasm-opt`, brotli pelo Pages).
+- [ ] **Desempenho:** ≥ 60 fps em 1080p (GPU integrada recente), tempo de boot < 10 s após primeira visita (pacotes já em cache), tamanho do WASM otimizado (`wasm-opt`, brotli pelo Pages).
 - [ ] **Estabilidade:** smoke tests Playwright no CI em Chromium (WebGPU); matriz manual Chrome/Edge/Firefox/Safari documentada.
 - [ ] **Acessibilidade e robustez:** `prefers-reduced-motion`/legendas se o jogo tiver, recuperação de contexto perdido da GPU, aba em segundo plano pausa.
-- [ ] **Jurídico:** README com aviso de que nenhum asset do jogo é distribuído; jogador usa a própria cópia; créditos à Running With Scissors e ao upstream `Kizoky/p2unrealscript`.
+- [ ] **Jurídico:** README com aviso de que os assets do jogo **são empacotados e distribuídos** pelo site (© Running With Scissors, uso sem licença), créditos à Running With Scissors e ao upstream `Kizoky/p2unrealscript`, e nota de que, **em caso de DMCA, o repo é removido do GitHub** sem aviso prévio (procedimento em *Jurídico e DMCA*).
 - [ ] **Release:** tag `v1.0.0`, changelog gerado do histórico do fork + repo WASM.
 
-**Aceite final:** abrir a URL em máquina limpa → importar a pasta do jogo uma vez → clique → fullscreen → jogar a campanha com teclado/mouse **ou** controle Xbox/PlayStation; fechar e reabrir mantém tudo; um commit novo no fork aparece no jogo sem intervenção.
+**Aceite final:** abrir a URL em máquina limpa → o jogo carrega os assets empacotados sozinho (nenhuma cópia do Postal 2 pedida ao usuário) → clique → fullscreen → jogar a campanha com teclado/mouse **ou** controle Xbox/PlayStation; fechar e reabrir mantém tudo; um commit novo no fork aparece no jogo sem intervenção.
 
 ---
 
@@ -252,4 +255,17 @@
 | Física Karma/ragdoll | Médio | Rapier/WASM ou fallback simplificado |
 | GitHub Pages sem headers COOP/COEP | Médio | Single-thread por padrão; service worker se SAB for necessário |
 | WebGPU não disponível em todos os navegadores | Médio | Mensagem no canvas + fallback WebGL2 opcional (ADR) |
-| Direitos sobre assets | Alto | Assets sempre do usuário, nunca no repo/Pages |
+| Direitos sobre assets | Alto | Assets empacotados no site (decisão consciente); sem licença da RWS → **takedown DMCA remove o repo do GitHub**. Mitigação: aceitar o risco, manter cópia local do código-fonte para não perder o trabalho |
+| Tamanho do deploy com assets | Médio | Pacotes grandes no Pages (limite ~1 GB/artefato): comprimir, split/lazy load e cache no cliente |
+
+---
+
+## Jurídico e DMCA
+
+- **Assets empacotados:** os pacotes originais do Postal 2 são distribuídos junto com o site. **Não é necessário pedir ao usuário nenhuma cópia do jogo** — nem pasta, nem arquivo, nem upload.
+- **Sem licença:** a distribuição é feita sem autorização da Running With Scissors. O projeto reconhece que isso é uma violação de direitos autorais, não um uso permitido.
+- **Em caso de DMCA / takedown:** o repo **é removido do GitHub**. Isso é aceito como consequência esperada e não será contestado com counter-notice.
+  - O deploy do Pages cai junto (o site fica offline).
+  - Manter sempre um clone local do código-fonte (`runtime/`, `tools/`, `web/`, `docs/`) para que o trabalho sobreviva à remoção.
+  - Os assets empacotados somem com o repo; não há como redistribuí-los depois do takedown. Se for preciso ressuscitar o projeto, o build volta a rodar apenas em local/CI privado com uma cópia própria do jogo.
+- **README:** deve declarar em destaque que o site distribui assets da RWS, dar os créditos, e informar o procedimento de remoção.
