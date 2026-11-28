@@ -104,13 +104,13 @@
 
 **Objetivo:** esqueleto do runtime rodando no navegador.
 
-- [ ] Crate `runtime` com `wasm-bindgen`, `wgpu` (backend WebGPU), `web-sys`.
-- [ ] Build no CI: `cargo build --release --target wasm32-unknown-unknown` + `wasm-bindgen` + `wasm-opt -O3`.
-- [ ] Fullscreen: entrar no primeiro gesto (clique/tecla/botão de gamepad) com `requestFullscreen()`; `Pointer Lock` em seguida; reentrar ao perder (`fullscreenchange`).
-- [ ] Redimensionamento correto (`devicePixelRatio`, `ResizeObserver`), `visibilitychange` (pausar).
-- [ ] Triângulo/quad com WebGPU; detecção de WebGPU ausente → **mensagem dentro do canvas** (sem página extra) + fallback WebGL2 *opcional* (decisão em ADR).
-- [ ] Threads: avaliar `SharedArrayBuffer` + Web Workers (exige COOP/COEP; GitHub Pages **não** permite headers custom → usar service worker `coi-serviceworker` ou desenhar para single-thread + workers sem SAB). Registrar em ADR.
-- [ ] Métricas: FPS/frame time via `?debug` (invisível por padrão).
+- [x] Crate `runtime` com `wasm-bindgen`, `wgpu` (backend WebGPU), `web-sys`.
+- [x] Build no CI: `cargo build --release --target wasm32-unknown-unknown` + `wasm-bindgen` + `wasm-opt -O3`.
+- [x] Fullscreen: entrar no primeiro gesto (clique/tecla/botão de gamepad) com `requestFullscreen()`; `Pointer Lock` em seguida; reentrar ao perder (`fullscreenchange`).
+- [x] Redimensionamento correto (`devicePixelRatio`, `ResizeObserver`), `visibilitychange` (pausar).
+- [x] Triângulo/quad com WebGPU; detecção de WebGPU ausente → **mensagem dentro do canvas** (sem página extra) + fallback WebGL2 *opcional* (decisão em ADR).
+- [x] Threads: avaliar `SharedArrayBuffer` + Web Workers (exige COOP/COEP; GitHub Pages **não** permite headers custom → usar service worker `coi-serviceworker` ou desenhar para single-thread + workers sem SAB). Registrar em ADR.
+- [x] Métricas: FPS/frame time via `?debug` (invisível por padrão).
 
 **Aceite:** abrir a URL → fullscreen 100% com render WebGPU a 60 fps, **sem nenhum pedido de arquivos ao usuário**.
 

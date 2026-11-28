@@ -53,6 +53,11 @@ def main() -> int:
     parser.add_argument("--web-dir", default="web", help="Pasta fonte web/")
     parser.add_argument("--out-dir", default="dist", help="Pasta de saida dist/")
     parser.add_argument("--wasm-file", default=None, help="Arquivo .wasm compilado (opcional)")
+    parser.add_argument(
+        "--wasm-glue-file",
+        default=None,
+        help="Glue ESM gerado por wasm-bindgen (postal2_runtime.js) para a Fase 03 (opcional)",
+    )
     parser.add_argument("--scripts-dir", default=None, help="Pasta com artefatos de scripts")
     parser.add_argument("--fork-dir", default="p2script", help="Checkout do fork p2unrealscript")
     parser.add_argument("--wasm-repo", default=os.environ.get("GITHUB_REPOSITORY", "havaianasdestruido/Postal2WASM"))
@@ -89,6 +94,22 @@ def main() -> int:
         assets["wasm"] = wasm_name
         precache_urls.append(f"./{wasm_name}")
         wasm_meta_tag = f'<meta name="p2-wasm" content="./{wasm_name}">\n'
+
+    # 1b. Glue wasm-bindgen (ESM) com hash no nome — Fase 03
+    wasm_glue_meta_tag = ""
+    if args.wasm_glue_file:
+        glue_src = Path(args.wasm_glue_file)
+        if not glue_src.is_absolute():
+            glue_src = repo_root / glue_src
+        if not glue_src.is_file():
+            print(f"Erro: glue wasm-bindgen nao encontrado: {glue_src}", file=sys.stderr)
+            return 1
+        glue_digest = sha256_file(glue_src)
+        glue_name = hashed_filename(Path("postal2_runtime.js"), glue_digest)
+        shutil.copy2(glue_src, out_dir / glue_name)
+        assets["wasmGlue"] = glue_name
+        precache_urls.append(f"./{glue_name}")
+        wasm_glue_meta_tag = f'<meta name="p2-wasm-glue" content="./{glue_name}">\n'
 
     # 2. Artefatos de scripts compilados/indexados com hash no nome
     script_stats = None
@@ -134,8 +155,10 @@ def main() -> int:
         print(f"Erro: {index_src} nao encontrado", file=sys.stderr)
         return 1
     index_html = index_src.read_text(encoding="utf-8")
-    if wasm_meta_tag:
-        index_html = index_html.replace("</head>", f"{wasm_meta_tag}</head>", 1)
+    if wasm_meta_tag or wasm_glue_meta_tag:
+        index_html = index_html.replace(
+            "</head>", f"{wasm_meta_tag}{wasm_glue_meta_tag}</head>", 1
+        )
     index_html, sub_count = re.subn(
         r'src=(["\'])(?:\./)?loader\.js\1',
         f'src="./{loader_name}"',
