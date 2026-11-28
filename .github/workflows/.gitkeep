@@ -1,0 +1,4 @@
+# Workflows do GitHub Actions ficam aqui (Phase 01):
+# - build-deploy.yml (checkout do fork, build, deploy Pages)
+# - notify-wasm.yml fica no fork p2unrealscript (envia repository_dispatch)
+# Placeholder fase 00: pasta reservada.
