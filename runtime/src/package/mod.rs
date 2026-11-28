@@ -475,8 +475,7 @@ pub(crate) mod test_helpers {
         imports: &[(i32, i32, i32, i32)],
         exports: &[(i32, i32, i32, i32, &[u8])],
     ) -> Vec<u8> {
-        let mut buf = vec![0u8; 64]; // header placeholder + 1 generation (8 bytes)
-        buf.resize(72, 0);
+        let mut buf = vec![0u8; 64]; // header (56 bytes) + 1 generation (8 bytes)
 
         // Payload first so we know serial offsets
         let mut export_offsets = Vec::new();
@@ -531,7 +530,7 @@ pub(crate) mod test_helpers {
         hdr.extend_from_slice(&(exports.len() as u32).to_le_bytes());
         hdr.extend_from_slice(&(names.len() as u32).to_le_bytes());
 
-        buf[..72].copy_from_slice(&hdr);
+        buf[..64].copy_from_slice(&hdr);
         buf
     }
 }
