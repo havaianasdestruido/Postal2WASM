@@ -96,6 +96,11 @@ def main() -> int:
     parser.add_argument("--require-fork-sha", action="store_true", help="Exige forkSha de 40 hex chars")
     parser.add_argument("--expected-fork-sha", default=None, help="SHA esperado do fork")
     parser.add_argument("--require-wasm", action="store_true", help="Exige artefato .wasm no bundle")
+    parser.add_argument(
+        "--require-wasm-glue",
+        action="store_true",
+        help="Exige glue ESM do wasm-bindgen no bundle (Fase 03)",
+    )
     args = parser.parse_args()
 
     dist_dir = Path(args.dist_dir).resolve()
@@ -165,6 +170,21 @@ def main() -> int:
         check_hashed_asset(dist_dir, assets["wasm"])
         if html_parser.meta_tags.get("p2-wasm") != f"./{assets['wasm']}":
             print("Erro: meta[name='p2-wasm'] em index.html nao corresponde a build-info.json", file=sys.stderr)
+            return 1
+    if args.require_wasm_glue or "wasmGlue" in assets:
+        if "wasmGlue" not in assets:
+            print("Erro: assets.wasmGlue ausente em build-info.json", file=sys.stderr)
+            return 1
+        check_hashed_asset(dist_dir, assets["wasmGlue"])
+        if html_parser.meta_tags.get("p2-wasm-glue") != f"./{assets['wasmGlue']}":
+            print(
+                "Erro: meta[name='p2-wasm-glue'] em index.html nao corresponde a build-info.json",
+                file=sys.stderr,
+            )
+            return 1
+        glue_path = dist_dir / assets["wasmGlue"]
+        if "postal2_start" not in glue_path.read_text(encoding="utf-8"):
+            print("Erro: glue wasm-bindgen sem export postal2_start", file=sys.stderr)
             return 1
     for script_asset in assets.get("scripts", []):
         check_hashed_asset(dist_dir, script_asset)

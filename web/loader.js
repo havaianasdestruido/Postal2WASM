@@ -3,6 +3,40 @@
 
   const debugMode = new URLSearchParams(window.location.search).has("debug");
 
+  // Mensagem de falha DENTRO do canvas (sem pagina extra). Só funciona
+  // enquanto o canvas ainda nao foi tomado por getContext("webgpu").
+  function drawFatalError(lines) {
+    const canvas = document.getElementById("canvas");
+    if (!canvas) return;
+    let ctx = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) {
+      console.error("[Postal2WASM]", ...lines);
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.clientWidth || window.innerWidth || 1;
+    const cssH = canvas.clientHeight || window.innerHeight || 1;
+    canvas.width = Math.max(1, Math.round(cssW * dpr));
+    canvas.height = Math.max(1, Math.round(cssH * dpr));
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = "#101014";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#ffdddd";
+    const size = Math.max(14, Math.min(40, Math.round(h * 0.045)));
+    ctx.font = `bold ${size}px monospace`;
+    let y = Math.round(h * 0.38);
+    for (const line of lines) {
+      ctx.fillText(line, Math.round(w * 0.08), y);
+      y += Math.round(size * 1.6);
+    }
+  }
+
   async function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return null;
     try {
@@ -48,12 +82,38 @@
     }
   }
 
+  // Caminho novo (Fase 03): importa o glue wasm-bindgen (ESM, hash no nome),
+  // chama init com o caminho do .wasm (tambem com hash) e inicia o runtime
+  // com `postal2_start(debug)`. Sem glue (dev/local) cai no caminho legado
+  // de instancia crua, que apenas carrega o modulo.
   async function loadRuntimeWasm(buildInfo) {
     const metaWasm = document.querySelector('meta[name="p2-wasm"]')?.getAttribute("content");
+    const metaGlue = document.querySelector('meta[name="p2-wasm-glue"]')?.getAttribute("content");
     const wasmPath = buildInfo?.assets?.wasm ? `./${buildInfo.assets.wasm}` : metaWasm;
+    const gluePath = buildInfo?.assets?.wasmGlue ? `./${buildInfo.assets.wasmGlue}` : metaGlue;
     if (!wasmPath) return null;
 
     try {
+      if (gluePath) {
+        const glue = await import(gluePath);
+        if (typeof glue.default !== "function") {
+          throw new Error("glue wasm-bindgen sem export default init");
+        }
+        // Objeto { module_or_path } e a forma atual (0.2.1xx); aceita string
+        // tambem, mas o objeto evita o aviso de deprecacao do proprio glue.
+        await glue.default({ module_or_path: wasmPath });
+        if (debugMode) {
+          console.debug("[Postal2WASM] runtime carregado via wasm-bindgen:", { wasmPath, gluePath });
+        }
+        if (typeof glue.postal2_start !== "function") {
+          throw new Error("export postal2_start ausente no glue");
+        }
+        glue.postal2_start(debugMode);
+        globalThis.__POSTAL2_GLUE__ = glue;
+        return glue;
+      }
+
+      // Legado (sem glue): instancia crua, apenas para leitura da ABI.
       let result;
       if (typeof WebAssembly.instantiateStreaming === "function") {
         try {
@@ -72,13 +132,15 @@
       globalThis.__POSTAL2_WASM__ = result.instance;
       const abiVersion = result.instance.exports.postal2_runtime_version?.();
       if (debugMode) {
-        console.debug("[Postal2WASM] runtime WASM carregado:", { wasmPath, abiVersion });
+        console.debug("[Postal2WASM] runtime WASM legado (sem glue):", { wasmPath, abiVersion });
       }
       return result.instance;
     } catch (err) {
-      if (debugMode) {
-        console.debug("[Postal2WASM] Falha ao carregar runtime WASM:", err);
-      }
+      console.error("[Postal2WASM] Falha ao carregar o runtime:", err);
+      drawFatalError([
+        "Falha ao carregar o runtime.",
+        String(err && err.message ? err.message : err),
+      ]);
       return null;
     }
   }

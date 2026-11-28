@@ -10,11 +10,40 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 # Fase 00: esqueleto vazio, sem dependencias para que compile offline.
-# Fase 03 adiciona: wasm-bindgen, web-sys, wgpu (renderer WebGPU).
-# Fase 07 adiciona: crates de audio (Web Audio via web-sys).
+# Fase 03: wasm-bindgen + wgpu (backend WebGPU) + web-sys para o esqueleto
+#   fullscreen "hello WebGPU". As versoes sao PINADAS porque o repo nao
+#   versiona Cargo.lock e o CLI `wasm-bindgen` do CI precisa casar exatamente
+#   com a crate (0.2.130); web-sys/js-sys 0.3.107 sao os publicados junto.
+#   Todo o codigo que usa essas crates fica gated em `cfg(target_arch =
+#   "wasm32")`, entao `cargo test` no host roda sem nenhuma dependencia.
+# Fase 04-07 adicionam: VFS, VM, audio (Web Audio via web-sys), input.
 [dependencies]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+js-sys = "=0.3.107"
+web-sys = { version = "=0.3.107", features = [
+    "console",
+    "CanvasRenderingContext2d",
+    "Document",
+    "Element",
+    "Event",
+    "Gamepad",
+    "GamepadButton",
+    "HtmlCanvasElement",
+    "MediaQueryList",
+    "Navigator",
+    "ResizeObserver",
+    "Window",
+] }
+wgpu = { version = "=30.0.2", default-features = false, features = [
+    "std",
+    "webgpu",
+    "wgsl",
+] }
+bytemuck = "1"
+console_error_panic_hook = "=0.1.6"
 
 [profile.release]
 opt-level = "z"      # binario WASM pequeno

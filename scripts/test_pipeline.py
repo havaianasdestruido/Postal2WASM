@@ -144,6 +144,104 @@ class PipelineTests(unittest.TestCase):
             bad_verify = self._run("scripts/verify_dist.py", str(dist_2))
             self.assertNotEqual(bad_verify.returncode, 0)
 
+    def test_wasm_glue_pipeline(self) -> None:
+        """Fase 03: build_site + verify_dist com glue wasm-bindgen (ESM)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            wasm_file = tmp_path / "postal2_runtime_bg.wasm"
+            wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+            glue_file = tmp_path / "postal2_runtime.js"
+            glue_file.write_text(
+                "export function postal2_start(debug) { void debug; }\n"
+                "export default async function init(opts) { void opts; }\n"
+                "export { initSync };\n"
+                "function initSync() {}\n",
+                encoding="utf-8",
+            )
+
+            scripts_dir = tmp_path / "scripts"
+            scripts_dir.mkdir()
+            (scripts_dir / "scripts-index.json").write_text(
+                '{"usccVersion":"0.1.0","packageCount":1,"ucFileCount":1,"packages":["Core"]}\n',
+                encoding="utf-8",
+            )
+
+            fake_fork = tmp_path / "fork"
+            fake_fork.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=str(fake_fork), check=True)
+            subprocess.run(
+                ["git", "config", "user.email", "ci@example.com"], cwd=str(fake_fork), check=True
+            )
+            subprocess.run(["git", "config", "user.name", "CI"], cwd=str(fake_fork), check=True)
+            (fake_fork / "Test.uc").write_text("class Test extends Object;\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=str(fake_fork), check=True)
+            subprocess.run(
+                ["git", "commit", "-q", "-m", "init"], cwd=str(fake_fork), check=True
+            )
+
+            dist = tmp_path / "dist"
+            res = self._run(
+                "scripts/build_site.py",
+                "--repo-root", ".",
+                "--web-dir", "web",
+                "--out-dir", str(dist),
+                "--wasm-file", str(wasm_file),
+                "--wasm-glue-file", str(glue_file),
+                "--scripts-dir", str(scripts_dir),
+                "--fork-dir", str(fake_fork),
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            info = json.loads((dist / "build-info.json").read_text(encoding="utf-8"))
+            glue_name = info["assets"]["wasmGlue"]
+            self.assertRegex(glue_name, r"^postal2_runtime\.[0-9a-f]{12}\.js$")
+            self.assertTrue((dist / glue_name).is_file())
+
+            index_text = (dist / "index.html").read_text(encoding="utf-8")
+            self.assertIn(f'<meta name="p2-wasm-glue" content="./{glue_name}">', index_text)
+
+            sw_text = (dist / "sw.js").read_text(encoding="utf-8")
+            self.assertIn(glue_name, sw_text, "glue precisa entrar no precache do SW")
+
+            verify_ok = self._run(
+                "scripts/verify_dist.py",
+                str(dist),
+                "--require-wasm",
+                "--require-wasm-glue",
+            )
+            self.assertEqual(verify_ok.returncode, 0, verify_ok.stderr)
+
+            # Glue apontado mas apagado do bundle -> verificacao falha.
+            (dist / glue_name).unlink()
+            verify_bad = self._run(
+                "scripts/verify_dist.py",
+                str(dist),
+                "--require-wasm",
+                "--require-wasm-glue",
+            )
+            self.assertNotEqual(verify_bad.returncode, 0)
+
+    def test_verify_requires_glue_when_asked(self) -> None:
+        """`--require-wasm-glue` falha num bundle construido SEM glue."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wasm_file = tmp_path / "postal2_runtime.wasm"
+            wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+            dist = tmp_path / "dist"
+            res = self._run(
+                "scripts/build_site.py",
+                "--repo-root", ".",
+                "--web-dir", "web",
+                "--out-dir", str(dist),
+                "--wasm-file", str(wasm_file),
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            verify_bad = self._run(
+                "scripts/verify_dist.py", str(dist), "--require-wasm-glue"
+            )
+            self.assertNotEqual(verify_bad.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

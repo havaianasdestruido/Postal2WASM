@@ -28,6 +28,7 @@ concurrency:
 
 env:
   BINARYEN_VERSION: 'version_133'
+  WASM_BINDGEN_VERSION: '0.2.130'
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -117,6 +118,39 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-p2scripts-${{ steps.fork_meta.outputs.fork_sha }}-
 
+      - name: Cache wasm-bindgen CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ env.WASM_BINDGEN_VERSION }}
+
+      - name: Install wasm-bindgen CLI
+        run: |
+          if [ ! -x "$HOME/.local/wasm-bindgen/wasm-bindgen" ]; then
+            mkdir -p "$HOME/.local/wasm-bindgen" /tmp/wasm-bindgen
+            TARBALL="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+            BASE_URL="https://github.com/rustwasm/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}"
+            curl -fsSL "${BASE_URL}/${TARBALL}" -o "/tmp/wasm-bindgen/${TARBALL}"
+            curl -fsSL "${BASE_URL}/${TARBALL}.sha256sum" -o "/tmp/wasm-bindgen/${TARBALL}.sha256sum"
+            EXPECTED_SHA="$(awk '{print $1}' "/tmp/wasm-bindgen/${TARBALL}.sha256sum")"
+            ACTUAL_SHA="$(sha256sum "/tmp/wasm-bindgen/${TARBALL}" | awk '{print $1}')"
+            if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+              echo "::error::SHA-256 mismatch for ${TARBALL}: expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}"
+              exit 1
+            fi
+            mkdir -p /tmp/wasm-bindgen/extract
+            tar -xzf "/tmp/wasm-bindgen/${TARBALL}" -C /tmp/wasm-bindgen/extract
+            BIN="$(find /tmp/wasm-bindgen/extract -type f -name wasm-bindgen | head -n1)"
+            if [ -z "$BIN" ]; then
+              echo "::error::binario wasm-bindgen nao encontrado no tarball"
+              exit 1
+            fi
+            install -m 755 "$BIN" "$HOME/.local/wasm-bindgen/wasm-bindgen"
+            rm -rf /tmp/wasm-bindgen
+          fi
+          echo "$HOME/.local/wasm-bindgen" >> "$GITHUB_PATH"
+          "$HOME/.local/wasm-bindgen/wasm-bindgen" --version
+
       - name: Test uscc
         run: cargo test --manifest-path tools/uscc/Cargo.toml
 
@@ -135,14 +169,69 @@ jobs:
       - name: Verify compiled script IR coverage
         run: python3 scripts/verify_uscc.py p2script .build/scripts
 
-      - name: Build and optimize WASM runtime
+      - name: Test runtime (host)
         run: |
+          set -uo pipefail
+          if cargo test --manifest-path runtime/Cargo.toml > /tmp/step.log 2>&1; then
+            tail -n 20 /tmp/step.log
+          else
+            status=$?
+            tail -n 60 /tmp/step.log
+            msg=$(tail -n 40 /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
+            echo "::error title=Test runtime (host) falhou::${msg}"
+            exit $status
+          fi
+
+      - name: Build WASM runtime (wasm32-unknown-unknown)
+        run: |
+          set -uo pipefail
+          if cargo build --release --target wasm32-unknown-unknown --manifest-path runtime/Cargo.toml > /tmp/step.log 2>&1; then
+            tail -n 20 /tmp/step.log
+          else
+            status=$?
+            tail -n 60 /tmp/step.log
+            msg=$(tail -n 40 /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
+            echo "::error title=cargo build wasm32 falhou::${msg}"
+            exit $status
+          fi
+
+      - name: Generate wasm-bindgen glue
+        run: |
+          set -uo pipefail
+          mkdir -p .build/wasm-bindgen
+          if wasm-bindgen \
+              --target web \
+              --no-typescript \
+              --out-dir .build/wasm-bindgen \
+              --out-name postal2_runtime \
+              runtime/target/wasm32-unknown-unknown/release/postal2_runtime.wasm > /tmp/step.log 2>&1; then
+            wasm-bindgen --version
+            ls -la .build/wasm-bindgen
+          else
+            status=$?
+            cat /tmp/step.log
+            msg=$(cat /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
+            echo "::error title=wasm-bindgen falhou::${msg}"
+            exit $status
+          fi
+
+      - name: Optimize WASM (wasm-opt -O3)
+        run: |
+          set -uo pipefail
           mkdir -p .build
-          cargo test --manifest-path runtime/Cargo.toml
-          cargo build --release --target wasm32-unknown-unknown --manifest-path runtime/Cargo.toml
-          wasm-opt -O3 \
-            runtime/target/wasm32-unknown-unknown/release/postal2_runtime.wasm \
-            -o .build/postal2_runtime.wasm
+          if wasm-opt -O3 \
+              .build/wasm-bindgen/postal2_runtime_bg.wasm \
+              -o .build/wasm-bindgen/postal2_runtime_bg.opt.wasm > /tmp/step.log 2>&1; then
+            mv .build/wasm-bindgen/postal2_runtime_bg.opt.wasm \
+              .build/wasm-bindgen/postal2_runtime_bg.wasm
+            ls -la .build/wasm-bindgen
+          else
+            status=$?
+            cat /tmp/step.log
+            msg=$(cat /tmp/step.log | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS=""} {if(NR>1) printf "%%0A"; printf "%s", $0}')
+            echo "::error title=wasm-opt falhou::${msg}"
+            exit $status
+          fi
 
       - name: Run static pipeline unit tests
         run: python3 -m unittest scripts/test_pipeline.py -v
@@ -155,7 +244,8 @@ jobs:
             --repo-root . \
             --web-dir web \
             --out-dir dist \
-            --wasm-file .build/postal2_runtime.wasm \
+            --wasm-file .build/wasm-bindgen/postal2_runtime_bg.wasm \
+            --wasm-glue-file .build/wasm-bindgen/postal2_runtime.js \
             --scripts-dir .build/scripts \
             --fork-dir p2script \
             --fork-ref "$FORK_REF" \
@@ -164,12 +254,16 @@ jobs:
 
       - name: Verify dist/ bundle
         run: |
+          set -euo pipefail
           python3 scripts/verify_dist.py dist \
             --require-fork-sha \
             --expected-fork-sha "${{ steps.fork_meta.outputs.fork_sha }}" \
-            --require-wasm
+            --require-wasm \
+            --require-wasm-glue
           node --check dist/sw.js
           node --check "dist/$(jq -r '.assets.loader' dist/build-info.json)"
+          cp "dist/$(jq -r '.assets.wasmGlue' dist/build-info.json)" /tmp/p2-glue-check.mjs
+          node --check /tmp/p2-glue-check.mjs
 
       - name: Upload GitHub Pages artifact
         if: github.event_name != 'pull_request'
