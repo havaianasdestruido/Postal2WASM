@@ -2220,16 +2220,27 @@ impl<'a> BodyCompiler<'a> {
                         Ok(())
                     }
                     "arraycount" if p.eat_sym("(") => {
-                        let mut last_ident = p.expect_ident()?;
-                        while p.eat_sym(".") {
-                            last_ident = p.expect_ident()?;
-                        }
-                        if p.eat_sym("[") {
-                            while !p.is_eof() && !p.eat_sym("]") {
+                        let mut last_ident = String::new();
+                        let mut paren_depth = 1usize;
+                        let mut bracket_depth = 0usize;
+                        while !p.is_eof() && paren_depth > 0 {
+                            if p.eat_sym("(") {
+                                paren_depth += 1;
+                            } else if p.eat_sym(")") {
+                                paren_depth -= 1;
+                            } else if p.eat_sym("[") {
+                                bracket_depth += 1;
+                            } else if p.eat_sym("]") {
+                                bracket_depth = bracket_depth.saturating_sub(1);
+                            } else {
+                                if paren_depth == 1 && bracket_depth == 0 {
+                                    if let TokKind::Ident(id) = &p.peek().kind {
+                                        last_ident = id.clone();
+                                    }
+                                }
                                 p.pos += 1;
                             }
                         }
-                        p.expect_sym(")")?;
                         self.emit(Op::ArrayCount(last_ident));
                         Ok(())
                     }

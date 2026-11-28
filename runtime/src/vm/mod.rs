@@ -182,15 +182,26 @@ impl VirtualMachine {
         }
 
         let mut count = 0usize;
+        let mut errors = Vec::new();
         for uc_path in uc_files {
             let pkg_name = infer_package_from_path(root_dir, &uc_path);
             let bytes = std::fs::read(&uc_path)
                 .map_err(|e| format!("falha ao ler {}: {e}", uc_path.display()))?;
             let text = decode_text_bytes(&bytes);
-            let cls = compile_uc_class(&pkg_name, &text)
-                .map_err(|e| format!("{}: {e}", uc_path.display()))?;
-            self.register_class(cls);
-            count += 1;
+            match compile_uc_class(&pkg_name, &text) {
+                Ok(cls) => {
+                    self.register_class(cls);
+                    count += 1;
+                }
+                Err(e) => errors.push(format!("{}: {e}", uc_path.display())),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(format!(
+                "{} falhas de compilacao:\n{}",
+                errors.len(),
+                errors.join("\n")
+            ));
         }
         Ok(count)
     }
