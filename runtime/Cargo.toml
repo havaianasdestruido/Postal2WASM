@@ -1,0 +1,22 @@
+[package]
+name = "postal2-runtime"
+version = "0.0.0"
+edition = "2021"
+description = "Postal 2 -> WASM native runtime: UnrealScript VM, WebGPU renderer, audio, input."
+authors = ["havaianasdestruido"]
+
+[lib]
+path = "src/lib.rs"
+
+# Fase 00: esqueleto vazio, sem dependencias para que compile offline.
+# Fase 03 adiciona: wasm-bindgen, web-sys, wgpu (renderer WebGPU).
+# Fase 07 adiciona: crates de audio (Web Audio via web-sys).
+[dependencies]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+
+[profile.release]
+opt-level = "z"      # binario WASM pequeno
+lto = true
+codegen-units = 1
+panic = "abort"
