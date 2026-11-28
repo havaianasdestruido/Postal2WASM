@@ -11,6 +11,9 @@ permissions:
   contents: read
   pull-requests: write
 
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -38,6 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          sed -i 's/\x1b\[[0-9;]*m//g' /tmp/host.txt /tmp/wasm.txt || true
           {
             echo 'PROBE RESULT'
             echo ''
@@ -50,13 +54,13 @@ jobs:
             tail -5 /tmp/wasm.txt
             echo '```'
             echo ''
-            echo 'Detalhes (host, 120 linhas a partir do primeiro erro):'
+            echo 'Detalhes host:'
             echo '```'
-            awk '/^error/{f=1} f' /tmp/host.txt | head -120
+            grep -E "^(error|  -->|error\[)" -A6 /tmp/host.txt | head -500
             echo '```'
-            echo 'Detalhes (wasm, 120 linhas a partir do primeiro erro):'
+            echo 'Detalhes wasm:'
             echo '```'
-            awk '/^error/{f=1} f' /tmp/wasm.txt | head -120
+            grep -E "^(error|  -->|error\[)" -A6 /tmp/wasm.txt | head -500
             echo '```'
           } > /tmp/comment.md
           gh pr comment 8 --body-file /tmp/comment.md
