@@ -1,7 +1,7 @@
 /* Service Worker do Postal2WASM — estrategia stale-while-revalidate. */
 const BUILD_HASH = /* __BUILD_HASH__ */ "dev";
 const CACHE_NAME = `postal2-wasm-${BUILD_HASH}`;
-const PRECACHE_URLS = /* __PRECACHE_URLS__ */ ["./", "./index.html", "./loader.js", "./build-info.json"];
+const PRECACHE_URLS = /* __PRECACHE_URLS__ */ ["./", "./index.html", "./loader.js", "./asset_worker.js", "./assets-manifest.json", "./build-info.json"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

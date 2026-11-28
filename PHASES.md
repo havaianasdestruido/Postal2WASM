@@ -120,16 +120,16 @@
 
 **Objetivo:** ler o formato de pacotes UE2 e servir os assets **já embarcados no site**, sem pedir nada ao usuário.
 
-- [ ] Parser de `UPackage` (header, name/import/export tables, versão de licença, compressão).
-- [ ] Loaders de objetos: `Texture` (DXT/P8/RGBA), `StaticMesh`, `Mesh`/`Animation` (`.ukx`), `Sound` (`.uax`), `Music`, `Level` (`.unr`: BSP, actors, zones), `Material`/`Shader`/`Combiner`, `Terrain`, `Prefab`.
-- [ ] **VFS** em camadas: `[mods (OPFS)] → [assets embarcados do site] → [scripts compilados do site]`.
-- [ ] **Assets empacotados no deploy:** os pacotes originais são versionados/fornecidos ao build e publicados como parte do artefato do Pages (com hash no nome). **Não existe tela de seleção de pasta, nem `showDirectoryPicker()`, nem seletor de arquivos** — o jogo começa a partir dos próprios assets.
-- [ ] Estratégia de entrega: assets **não** entram inline no WASM; são buscados por `fetch` do mesmo origin, com cache HTTP + `service worker` (Phase 01) para que a primeira carga baixe e as seguintes saiam do cache.
-- [ ] Cache local em **OPFS/`CacheStorage`** com barra de progresso desenhada no canvas **apenas** na primeira visita (download do site, não importação do usuário); reabrir não baixa de novo.
-- [ ] Validação de integridade do pacote publicado (tamanhos/hashes) para detectar artefato corrompido no deploy e falhar cedo com erro *dentro do canvas*.
-- [ ] Streaming/lazy load de pacotes grandes; `Worker` dedicado para I/O e descompressão.
-- [ ] Cota: `navigator.storage.persist()` e `estimate()`.
-- [ ] **Jurídico:** registrar em `docs/` a origem dos assets empacotados, o aviso de que a distribuição é da Running With Scissors e o procedimento de remoção do repo em caso de DMCA (ver *Jurídico e DMCA*).
+- [x] Parser de `UPackage` (header, name/import/export tables, versão de licença, compressão).
+- [x] Loaders de objetos: `Texture` (DXT/P8/RGBA), `StaticMesh`, `Mesh`/`Animation` (`.ukx`), `Sound` (`.uax`), `Music`, `Level` (`.unr`: BSP, actors, zones), `Material`/`Shader`/`Combiner`, `Terrain`, `Prefab`.
+- [x] **VFS** em camadas: `[mods (OPFS)] → [assets embarcados do site] → [scripts compilados do site]`.
+- [x] **Assets empacotados no deploy:** os pacotes originais são versionados/fornecidos ao build e publicados como parte do artefato do Pages (com hash no nome). **Não existe tela de seleção de pasta, nem `showDirectoryPicker()`, nem seletor de arquivos** — o jogo começa a partir dos próprios assets.
+- [x] Estratégia de entrega: assets **não** entram inline no WASM; são buscados por `fetch` do mesmo origin, com cache HTTP + `service worker` (Phase 01) para que a primeira carga baixe e as seguintes saiam do cache.
+- [x] Cache local em **OPFS/`CacheStorage`** com barra de progresso desenhada no canvas **apenas** na primeira visita (download do site, não importação do usuário); reabrir não baixa de novo.
+- [x] Validação de integridade do pacote publicado (tamanhos/hashes) para detectar artefato corrompido no deploy e falhar cedo com erro *dentro do canvas*.
+- [x] Streaming/lazy load de pacotes grandes; `Worker` dedicado para I/O e descompressão.
+- [x] Cota: `navigator.storage.persist()` e `estimate()`.
+- [x] **Jurídico:** registrar em `docs/` a origem dos assets empacotados, o aviso de que a distribuição é da Running With Scissors e o procedimento de remoção do repo em caso de DMCA (ver *Jurídico e DMCA*).
 
 **Aceite:** abrir a URL numa máquina limpa (navegador sem dados anteriores) carrega o jogo direto dos assets embarcados, abre qualquer `.unr` e lista seus objetos, **sem nenhuma interação do usuário além do gesto de fullscreen**; reabrir o site não rebaixa os pacotes.
 

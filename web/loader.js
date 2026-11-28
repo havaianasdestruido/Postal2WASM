@@ -145,9 +145,100 @@
     }
   }
 
+  function drawProgressBar(loaded, total, label) {
+    const canvas = document.getElementById("canvas");
+    if (!canvas) return;
+    let ctx = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.clientWidth || window.innerWidth || 1;
+    const cssH = canvas.clientHeight || window.innerHeight || 1;
+    canvas.width = Math.max(1, Math.round(cssW * dpr));
+    canvas.height = Math.max(1, Math.round(cssH * dpr));
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = "#101014";
+    ctx.fillRect(0, 0, w, h);
+
+    const barW = Math.round(w * 0.6);
+    const barH = Math.max(14, Math.round(h * 0.03));
+    const x = Math.round((w - barW) / 2);
+    const y = Math.round(h * 0.52);
+    const ratio = total > 0 ? Math.min(1, Math.max(0, loaded / total)) : 0;
+
+    ctx.strokeStyle = "#cccccc";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, barW, barH);
+    ctx.fillStyle = "#e06c28";
+    ctx.fillRect(x + 2, y + 2, Math.round((barW - 4) * ratio), barH - 4);
+
+    ctx.fillStyle = "#eeeeee";
+    const fontSize = Math.max(12, Math.round(h * 0.03));
+    ctx.font = `${fontSize}px monospace`;
+    ctx.fillText(label || "Baixando assets...", x, y - Math.round(fontSize * 0.8));
+  }
+
+  async function ensureStoragePersistence() {
+    if (!navigator.storage) return;
+    try {
+      if (navigator.storage.persist) {
+        await navigator.storage.persist();
+      }
+      if (debugMode && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        console.debug("[Postal2WASM] Storage estimate:", est);
+      }
+    } catch {
+      // Ignora se o navegador negar persistencia
+    }
+  }
+
+  function syncBundledAssets(buildInfo) {
+    if (typeof Worker === "undefined") {
+      return Promise.resolve();
+    }
+    const workerUrl = buildInfo?.assetWorker || "./asset_worker.js";
+    const manifestUrl = buildInfo?.assetsManifest || "./assets-manifest.json";
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(workerUrl);
+      worker.onmessage = (event) => {
+        const msg = event.data || {};
+        if (msg.type === "progress") {
+          drawProgressBar(msg.loaded, msg.total, `Baixando ${msg.file || "assets"}...`);
+        } else if (msg.type === "ready") {
+          worker.terminate();
+          resolve(msg);
+        } else if (msg.type === "error") {
+          worker.terminate();
+          reject(new Error(msg.message || "Erro ao validar assets"));
+        }
+      };
+      worker.onerror = (err) => {
+        worker.terminate();
+        reject(new Error(err?.message || "Falha no asset worker"));
+      };
+      worker.postMessage({ type: "sync", manifestUrl });
+    });
+  }
+
   async function boot() {
     await registerServiceWorker();
+    await ensureStoragePersistence();
     const buildInfo = await loadBuildInfo();
+    try {
+      await syncBundledAssets(buildInfo);
+    } catch (err) {
+      drawFatalError([
+        "Falha de integridade nos assets do site.",
+        String(err && err.message ? err.message : err),
+      ]);
+      return;
+    }
     await loadRuntimeWasm(buildInfo);
   }
 

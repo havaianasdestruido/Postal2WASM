@@ -23,8 +23,10 @@
 
 pub mod hud;
 pub mod metrics;
+pub mod package;
 pub mod shapes;
 pub mod sizing;
+pub mod vfs;
 
 #[cfg(target_arch = "wasm32")]
 mod app;
