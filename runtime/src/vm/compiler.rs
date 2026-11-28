@@ -950,15 +950,14 @@ impl<'a> ClassParser<'a> {
         self.pos += 1; // replication
         self.expect_sym("{")?;
         while !self.is_eof() && !self.eat_sym("}") {
-            let mut reliable = true;
-            if self.eat_kw("reliable") {
-                reliable = true;
+            let reliable = if self.eat_kw("reliable") {
+                true
             } else if self.eat_kw("unreliable") {
-                reliable = false;
+                false
             } else {
                 self.pos += 1;
                 continue;
-            }
+            };
             let _ = self.eat_kw("if");
             let mut cond_parts = Vec::new();
             if self.eat_sym("(") {

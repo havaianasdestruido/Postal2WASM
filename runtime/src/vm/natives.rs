@@ -411,7 +411,7 @@ impl NativeRegistry {
             Ok(NativeOutcome::val(UValue::Vector(x, y, z)))
         });
         self.register("Object", "VLerp", |_, _, _, args| {
-            let (x, y, z) = vlerp(arg_float(args, 0), arg_vec(args, 1), arg_vec(args, 2));
+            let (x, y, z) = vlerp(arg_float(args, 2), arg_vec(args, 0), arg_vec(args, 1));
             Ok(NativeOutcome::val(UValue::Vector(x, y, z)))
         });
         self.register("Object", "VectorSpringInterp", |_, _, _, args| {
@@ -455,11 +455,16 @@ impl NativeRegistry {
             Ok(NativeOutcome::val(UValue::Rotator(p, y, r)))
         });
         self.register("Object", "RLerp", |_, _, _, args| {
+            let shortest = if args.len() >= 4 {
+                arg_bool(args, 3)
+            } else {
+                true
+            };
             let (p, y, r) = rlerp(
-                arg_float(args, 0),
+                arg_float(args, 2),
+                arg_rot(args, 0),
                 arg_rot(args, 1),
-                arg_rot(args, 2),
-                arg_bool(args, 3),
+                shortest,
             );
             Ok(NativeOutcome::val(UValue::Rotator(p, y, r)))
         });
@@ -837,14 +842,14 @@ impl NativeRegistry {
             let loc = if let Some(UValue::Vector(x, y, z)) = args.get(3) {
                 (*x, *y, *z)
             } else {
-                vm.get_object_property(this, "Location")
+                vm.get_object_property(this, "Location").as_ref()
                     .map(UValue::as_vector)
                     .unwrap_or((0.0, 0.0, 0.0))
             };
             let rot = if let Some(UValue::Rotator(p, y, r)) = args.get(4) {
                 (*p, *y, *r)
             } else {
-                vm.get_object_property(this, "Rotation")
+                vm.get_object_property(this, "Rotation").as_ref()
                     .map(UValue::as_rotator)
                     .unwrap_or((0, 0, 0))
             };
@@ -866,7 +871,7 @@ impl NativeRegistry {
         self.register("Actor", "SetOwner", |vm, vfs, this, args| {
             let new_owner = arg_obj(args, 0);
             let old_owner = vm
-                .get_object_property(this, "Owner")
+                .get_object_property(this, "Owner").as_ref()
                 .map(UValue::as_object)
                 .unwrap_or(ObjectId::NONE);
             if old_owner != new_owner {
@@ -883,7 +888,7 @@ impl NativeRegistry {
         self.register("Actor", "SetBase", |vm, vfs, this, args| {
             let new_base = arg_obj(args, 0);
             let old_base = vm
-                .get_object_property(this, "Base")
+                .get_object_property(this, "Base").as_ref()
                 .map(UValue::as_object)
                 .unwrap_or(ObjectId::NONE);
             if old_base != new_base {
@@ -949,7 +954,7 @@ impl NativeRegistry {
         self.register("Actor", "Move", |vm, _, this, args| {
             let (dx, dy, dz) = arg_vec(args, 0);
             let (x, y, z) = vm
-                .get_object_property(this, "Location")
+                .get_object_property(this, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             vm.set_object_property(this, "Location", UValue::Vector(x + dx, y + dy, z + dz));
@@ -958,7 +963,7 @@ impl NativeRegistry {
         self.register("Actor", "MoveSmooth", |vm, _, this, args| {
             let (dx, dy, dz) = arg_vec(args, 0);
             let (x, y, z) = vm
-                .get_object_property(this, "Location")
+                .get_object_property(this, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             vm.set_object_property(this, "Location", UValue::Vector(x + dx, y + dy, z + dz));
@@ -987,11 +992,11 @@ impl NativeRegistry {
         self.register("Actor", "AutonomousPhysics", |vm, _, this, args| {
             let dt = arg_float(args, 0);
             let (vx, vy, vz) = vm
-                .get_object_property(this, "Velocity")
+                .get_object_property(this, "Velocity").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             let (lx, ly, lz) = vm
-                .get_object_property(this, "Location")
+                .get_object_property(this, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             vm.set_object_property(
@@ -1287,7 +1292,7 @@ impl NativeRegistry {
             let trace_start = if args.get(3).is_some_and(|v| !matches!(v, UValue::None)) {
                 arg_vec(args, 3)
             } else {
-                vm.get_object_property(this, "Location")
+                vm.get_object_property(this, "Location").as_ref()
                     .map(UValue::as_vector)
                     .unwrap_or((0.0, 0.0, 0.0))
             };
@@ -1501,7 +1506,7 @@ impl NativeRegistry {
         self.register("Controller", "AddController", |vm, _, this, _| {
             if vm.level_info.is_some() {
                 let prev = vm
-                    .get_object_property(vm.level_info, "ControllerList")
+                    .get_object_property(vm.level_info, "ControllerList").as_ref()
                     .map(UValue::as_object)
                     .unwrap_or(ObjectId::NONE);
                 vm.set_object_property(this, "nextController", UValue::Object(prev));
@@ -1512,11 +1517,11 @@ impl NativeRegistry {
         self.register("Controller", "RemoveController", |vm, _, this, _| {
             if vm.level_info.is_some() {
                 let head = vm
-                    .get_object_property(vm.level_info, "ControllerList")
+                    .get_object_property(vm.level_info, "ControllerList").as_ref()
                     .map(UValue::as_object)
                     .unwrap_or(ObjectId::NONE);
                 let next_self = vm
-                    .get_object_property(this, "nextController")
+                    .get_object_property(this, "nextController").as_ref()
                     .map(UValue::as_object)
                     .unwrap_or(ObjectId::NONE);
                 if head == this {
@@ -1530,7 +1535,7 @@ impl NativeRegistry {
                     let mut guard = 0usize;
                     while cur.is_some() && guard < 1024 {
                         let nxt = vm
-                            .get_object_property(cur, "nextController")
+                            .get_object_property(cur, "nextController").as_ref()
                             .map(UValue::as_object)
                             .unwrap_or(ObjectId::NONE);
                         if nxt == this {
@@ -1962,11 +1967,11 @@ impl NativeRegistry {
                 return Ok(NativeOutcome::val(UValue::Bool(true)));
             }
             let a = vm
-                .get_object_property(this, "Location")
+                .get_object_property(this, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             let b = vm
-                .get_object_property(goal, "Location")
+                .get_object_property(goal, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             let d = vector_size((a.0 - b.0, a.1 - b.1, a.2 - b.2));
@@ -1994,15 +1999,15 @@ impl NativeRegistry {
                 return Ok(NativeOutcome::val(UValue::Bool(false)));
             }
             let a = vm
-                .get_object_property(this, "Location")
+                .get_object_property(this, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             let b = vm
-                .get_object_property(other, "Location")
+                .get_object_property(other, "Location").as_ref()
                 .map(UValue::as_vector)
                 .unwrap_or((0.0, 0.0, 0.0));
             let r = vm
-                .get_object_property(this, "CollisionRadius")
+                .get_object_property(this, "CollisionRadius").as_ref()
                 .map(UValue::as_float)
                 .unwrap_or(256.0);
             Ok(NativeOutcome::val(UValue::Bool(

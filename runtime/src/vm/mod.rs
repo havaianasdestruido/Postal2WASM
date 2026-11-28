@@ -994,7 +994,7 @@ impl VirtualMachine {
             self.set_object_property(id, "Tag", UValue::Name(t.to_string()));
         } else if let Some(cls_n) = self.heap.get(id).map(|o| o.class_name.clone()) {
             let cur_tag = self
-                .get_object_property(id, "Tag")
+                .get_object_property(id, "Tag").as_ref()
                 .map(UValue::as_name)
                 .unwrap_or_default();
             if cur_tag.is_empty() {
@@ -1019,7 +1019,7 @@ impl VirtualMachine {
 
         // Se o nivel ja iniciou (`bBegunPlay` ou fora do batch inicial), roda o ciclo completo de Actor!
         let begun = self
-            .get_object_property(self.level_info, "bBegunPlay")
+            .get_object_property(self.level_info, "bBegunPlay").as_ref()
             .is_some_and(UValue::as_bool);
         if begun {
             self.run_actor_begin_play_sequence(vfs, id)?;
@@ -1056,7 +1056,7 @@ impl VirtualMachine {
         } else {
             self.set_object_property(actor_id, "bScriptInitialized", UValue::Bool(true));
             let init_st = self
-                .get_object_property(actor_id, "InitialState")
+                .get_object_property(actor_id, "InitialState").as_ref()
                 .map(UValue::as_name)
                 .unwrap_or_default();
             if !init_st.is_empty() {
@@ -1100,7 +1100,7 @@ impl VirtualMachine {
         let _ = self.invoke_optional_event(vfs, id, "Destroyed", &[]);
 
         let owner = self
-            .get_object_property(id, "Owner")
+            .get_object_property(id, "Owner").as_ref()
             .map(UValue::as_object)
             .unwrap_or(ObjectId::NONE);
         if owner.is_some() {
@@ -1307,7 +1307,7 @@ impl VirtualMachine {
             return 0;
         }
         let instigator_pawn = self
-            .get_object_property(instigator_actor, "Instigator")
+            .get_object_property(instigator_actor, "Instigator").as_ref()
             .map(UValue::as_object)
             .unwrap_or(ObjectId::NONE);
         let snapshot = self.actors.clone();
@@ -1424,7 +1424,7 @@ impl VirtualMachine {
     }
 
     pub fn time_seconds(&self) -> f32 {
-        self.get_object_property(self.level_info, "TimeSeconds")
+        self.get_object_property(self.level_info, "TimeSeconds").as_ref()
             .map(UValue::as_float)
             .unwrap_or(0.0)
     }
@@ -1720,7 +1720,7 @@ impl VirtualMachine {
         }
 
         let pawn_id = if pc_id.is_some() {
-            self.get_object_property(pc_id, "Pawn")
+            self.get_object_property(pc_id, "Pawn").as_ref()
                 .map(UValue::as_object)
                 .unwrap_or(ObjectId::NONE)
         } else {
@@ -1742,7 +1742,7 @@ impl VirtualMachine {
     pub fn tick(&mut self, vfs: &mut Vfs, delta_time: f32) -> Result<(), String> {
         let dt = delta_time.max(0.0);
         let dilation = self
-            .get_object_property(self.level_info, "TimeDilation")
+            .get_object_property(self.level_info, "TimeDilation").as_ref()
             .map(UValue::as_float)
             .filter(|&d| d > 0.0)
             .unwrap_or(1.0);
@@ -1796,17 +1796,17 @@ impl VirtualMachine {
 
             // 3. Timers (`SetTimer(Rate, bLoop)`)
             let timer_rate = self
-                .get_object_property(aid, "TimerRate")
+                .get_object_property(aid, "TimerRate").as_ref()
                 .map(UValue::as_float)
                 .unwrap_or(0.0);
             if timer_rate > 0.0 {
                 let mut counter = self
-                    .get_object_property(aid, "TimerCounter")
+                    .get_object_property(aid, "TimerCounter").as_ref()
                     .map(UValue::as_float)
                     .unwrap_or(0.0)
                     + scaled_dt;
                 let b_loop = self
-                    .get_object_property(aid, "bTimerLoop")
+                    .get_object_property(aid, "bTimerLoop").as_ref()
                     .is_some_and(UValue::as_bool);
 
                 let mut fires = 0usize;
@@ -1825,7 +1825,7 @@ impl VirtualMachine {
                         break;
                     }
                     let updated_rate = self
-                        .get_object_property(aid, "TimerRate")
+                        .get_object_property(aid, "TimerRate").as_ref()
                         .map(UValue::as_float)
                         .unwrap_or(0.0);
                     if updated_rate <= 0.0 {
@@ -1834,7 +1834,7 @@ impl VirtualMachine {
                 }
                 if timer_rate > 0.0
                     && self
-                        .get_object_property(aid, "TimerRate")
+                        .get_object_property(aid, "TimerRate").as_ref()
                         .map(UValue::as_float)
                         .unwrap_or(0.0)
                         > 0.0
@@ -1849,7 +1849,7 @@ impl VirtualMachine {
 
             // 4. `Tick(DeltaTime)` e `PlayerTick(DeltaTime)` para o `PlayerController` local
             let is_static = self
-                .get_object_property(aid, "bStatic")
+                .get_object_property(aid, "bStatic").as_ref()
                 .is_some_and(UValue::as_bool);
             if !is_static {
                 self.invoke_optional_event(vfs, aid, "Tick", &[UValue::Float(scaled_dt)])?;
@@ -1903,7 +1903,7 @@ impl VirtualMachine {
             }
             LatentAction::WaitForLanding => {
                 let phys = self
-                    .get_object_property(actor_id, "Physics")
+                    .get_object_property(actor_id, "Physics").as_ref()
                     .map(UValue::as_byte)
                     .unwrap_or(1);
                 // `PHYS_Falling == 2`; qualquer outro estado fisico conclui o pouso
@@ -1915,12 +1915,12 @@ impl VirtualMachine {
                 destination, speed, ..
             } => {
                 let pawn_id = self
-                    .get_object_property(actor_id, "Pawn")
+                    .get_object_property(actor_id, "Pawn").as_ref()
                     .map(UValue::as_object)
                     .filter(|id| id.is_some())
                     .unwrap_or(actor_id);
                 let cur = self
-                    .get_object_property(pawn_id, "Location")
+                    .get_object_property(pawn_id, "Location").as_ref()
                     .map(UValue::as_vector)
                     .unwrap_or((0.0, 0.0, 0.0));
                 let step = (*speed).max(1.0) * 400.0 * dt;
@@ -1956,16 +1956,16 @@ impl VirtualMachine {
                     completed = true;
                 } else {
                     let dst = self
-                        .get_object_property(*target, "Location")
+                        .get_object_property(*target, "Location").as_ref()
                         .map(UValue::as_vector)
                         .unwrap_or((0.0, 0.0, 0.0));
                     let pawn_id = self
-                        .get_object_property(actor_id, "Pawn")
+                        .get_object_property(actor_id, "Pawn").as_ref()
                         .map(UValue::as_object)
                         .filter(|id| id.is_some())
                         .unwrap_or(actor_id);
                     let cur = self
-                        .get_object_property(pawn_id, "Location")
+                        .get_object_property(pawn_id, "Location").as_ref()
                         .map(UValue::as_vector)
                         .unwrap_or((0.0, 0.0, 0.0));
                     let diff = (dst.0 - cur.0, dst.1 - cur.1, dst.2 - cur.2);
@@ -2006,7 +2006,7 @@ impl VirtualMachine {
         }
 
         let map_title = self
-            .get_object_property(self.level_info, "Title")
+            .get_object_property(self.level_info, "Title").as_ref()
             .map(UValue::as_string)
             .unwrap_or_default();
         let game_class = self
@@ -2067,7 +2067,7 @@ impl VirtualMachine {
 
         // Re-localiza o `Player` viewport restaurado se presente
         self.local_player_viewport = self
-            .get_object_property(self.local_player_controller, "Player")
+            .get_object_property(self.local_player_controller, "Player").as_ref()
             .map(UValue::as_object)
             .unwrap_or(ObjectId::NONE);
 

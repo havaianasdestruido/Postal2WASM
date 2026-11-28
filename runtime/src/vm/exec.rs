@@ -236,8 +236,7 @@ impl VirtualMachine {
                             st.pc = next_pc;
                             st.latent = Some(lat);
                         }
-                        ChunkExit::Stopped(next_pc) | ChunkExit::Returned(_) => {
-                            let _ = next_pc;
+                        ChunkExit::Stopped(_) | ChunkExit::Returned(_) => {
                             st.stopped = true;
                             st.latent = None;
                         }
@@ -1274,7 +1273,7 @@ impl VirtualMachine {
             },
             "rotator" => match val {
                 UValue::Vector(x, y, z) => {
-                    let (p, yw, r) = vector_to_rotator((x, y, z));
+                    let (p, yw, r) = vector_to_rotator(x, y, z);
                     UValue::Rotator(p, yw, r)
                 }
                 UValue::String(s) => parse_property_literal(&s),

@@ -334,6 +334,46 @@ impl UValue {
         }
     }
 
+    #[inline]
+    pub fn as_object(&self) -> ObjectId {
+        self.as_object_id()
+    }
+
+    pub fn as_class_name(&self) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::Class(c) => {
+                if c.eq_ignore_ascii_case("none") {
+                    String::new()
+                } else {
+                    c.clone()
+                }
+            }
+            Self::Name(n) => {
+                if n.eq_ignore_ascii_case("none") {
+                    String::new()
+                } else {
+                    n.clone()
+                }
+            }
+            Self::String(s) => {
+                let t = s.trim();
+                if t.is_empty() || t.eq_ignore_ascii_case("none") {
+                    return String::new();
+                }
+                if let Some(q1) = t.find('\'') {
+                    let prefix = t[..q1].trim();
+                    if prefix.eq_ignore_ascii_case("class") {
+                        let rest = &t[q1 + 1..];
+                        return rest.trim_end_matches('\'').trim().to_string();
+                    }
+                }
+                t.to_string()
+            }
+            _ => String::new(),
+        }
+    }
+
     /// Exporta para texto no formato UE2 (`GetPropertyText` / `SaveConfig`).
     pub fn to_property_text(&self) -> String {
         match self {
@@ -521,6 +561,144 @@ pub fn vector_untransform_by_rotator(v: (f32, f32, f32), rot: (i32, i32, i32)) -
         v.0 * x.1 + v.1 * y.1 + v.2 * z.1,
         v.0 * x.2 + v.1 * y.2 + v.2 * z.2,
     )
+}
+
+#[inline]
+pub fn fclamp(v: f32, a: f32, b: f32) -> f32 {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    v.clamp(lo, hi)
+}
+
+#[inline]
+pub fn flerp(alpha: f32, a: f32, b: f32) -> f32 {
+    a + alpha * (b - a)
+}
+
+#[inline]
+pub fn fsmerp(alpha: f32, a: f32, b: f32) -> f32 {
+    let t = alpha.clamp(0.0, 1.0);
+    let smooth = -2.0 * t * t * t + 3.0 * t * t;
+    flerp(smooth, a, b)
+}
+
+#[inline]
+pub fn vector_dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+    a.0 * b.0 + a.1 * b.1 + a.2 * b.2
+}
+
+#[inline]
+pub fn vector_cross(a: (f32, f32, f32), b: (f32, f32, f32)) -> (f32, f32, f32) {
+    (
+        a.1 * b.2 - a.2 * b.1,
+        a.2 * b.0 - a.0 * b.2,
+        a.0 * b.1 - a.1 * b.0,
+    )
+}
+
+#[inline]
+pub fn vector_size(v: (f32, f32, f32)) -> f32 {
+    (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).sqrt()
+}
+
+#[inline]
+pub fn vector_normal(v: (f32, f32, f32)) -> (f32, f32, f32) {
+    let len = vector_size(v);
+    if len <= 1e-8 {
+        (0.0, 0.0, 0.0)
+    } else {
+        (v.0 / len, v.1 / len, v.2 / len)
+    }
+}
+
+#[inline]
+pub fn mirror_vector_by_normal(v: (f32, f32, f32), normal: (f32, f32, f32)) -> (f32, f32, f32) {
+    let n = vector_normal(normal);
+    let two_dot = 2.0 * vector_dot(v, n);
+    (v.0 - two_dot * n.0, v.1 - two_dot * n.1, v.2 - two_dot * n.2)
+}
+
+#[inline]
+pub fn vlerp(alpha: f32, a: (f32, f32, f32), b: (f32, f32, f32)) -> (f32, f32, f32) {
+    (
+        flerp(alpha, a.0, b.0),
+        flerp(alpha, a.1, b.1),
+        flerp(alpha, a.2, b.2),
+    )
+}
+
+#[inline]
+pub fn get_axes(rot: (i32, i32, i32)) -> ((f32, f32, f32), (f32, f32, f32), (f32, f32, f32)) {
+    rotator_axes(rot.0, rot.1, rot.2)
+}
+
+#[inline]
+pub fn get_unaxes(rot: (i32, i32, i32)) -> ((f32, f32, f32), (f32, f32, f32), (f32, f32, f32)) {
+    let (x, y, z) = rotator_axes(rot.0, rot.1, rot.2);
+    (
+        (x.0, y.0, z.0),
+        (x.1, y.1, z.1),
+        (x.2, y.2, z.2),
+    )
+}
+
+#[inline]
+pub fn normalize_rotator(rot: (i32, i32, i32)) -> (i32, i32, i32) {
+    (
+        normalize_uru_component(rot.0),
+        normalize_uru_component(rot.1),
+        normalize_uru_component(rot.2),
+    )
+}
+
+pub fn ortho_rotation(
+    x: (f32, f32, f32),
+    y: (f32, f32, f32),
+    z: (f32, f32, f32),
+) -> (i32, i32, i32) {
+    let (pitch, yaw, _) = vector_to_rotator(x.0, x.1, x.2);
+    let (_, sy, cy) = {
+        let (s, c) = uru_to_rad(yaw).sin_cos();
+        (0.0_f32, s, c)
+    };
+    // Projeta eixo lateral/vertical para estimar Roll no espaco UE2.
+    let right_flat = (-sy, cy, 0.0_f32);
+    let sin_roll = -(y.0 * z.0 * 0.0 + vector_dot(z, right_flat));
+    let cos_roll = vector_dot(y, right_flat);
+    let roll = if sin_roll == 0.0 && cos_roll == 0.0 {
+        0
+    } else {
+        rad_to_uru(sin_roll.atan2(cos_roll))
+    };
+    (pitch, yaw, roll)
+}
+
+#[inline]
+pub fn clockwise_from(a: i32, b: i32) -> bool {
+    ((a.wrapping_sub(b)) & 0xFFFF) <= 32768
+}
+
+pub fn rlerp(
+    alpha: f32,
+    a: (i32, i32, i32),
+    b: (i32, i32, i32),
+    shortest: bool,
+) -> (i32, i32, i32) {
+    if shortest {
+        let dp = normalize_uru_component(b.0.wrapping_sub(a.0));
+        let dy = normalize_uru_component(b.1.wrapping_sub(a.1));
+        let dr = normalize_uru_component(b.2.wrapping_sub(a.2));
+        (
+            (a.0 + (dp as f32 * alpha).round() as i32) & 0xFFFF,
+            (a.1 + (dy as f32 * alpha).round() as i32) & 0xFFFF,
+            (a.2 + (dr as f32 * alpha).round() as i32) & 0xFFFF,
+        )
+    } else {
+        (
+            flerp(alpha, a.0 as f32, b.0 as f32).round() as i32,
+            flerp(alpha, a.1 as f32, b.1 as f32).round() as i32,
+            flerp(alpha, a.2 as f32, b.2 as f32).round() as i32,
+        )
+    }
 }
 
 /// Faz o parse tolerante de literais `defaultproperties` / INI / `SetPropertyText`.
