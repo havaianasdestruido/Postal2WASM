@@ -117,6 +117,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-p2scripts-${{ steps.fork_meta.outputs.fork_sha }}-
 
+      - name: Test uscc
+        run: cargo test --manifest-path tools/uscc/Cargo.toml
+
       - name: Build uscc
         run: cargo build --release --manifest-path tools/uscc/Cargo.toml
 
@@ -128,6 +131,9 @@ jobs:
           else
             echo "Using cached script artifacts for fork ${{ steps.fork_meta.outputs.fork_sha }}"
           fi
+
+      - name: Verify compiled script IR coverage
+        run: python3 scripts/verify_uscc.py p2script .build/scripts
 
       - name: Build and optimize WASM runtime
         run: |

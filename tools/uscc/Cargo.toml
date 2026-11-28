@@ -1,17 +1,15 @@
 [package]
 name = "uscc"
-version = "0.0.0"
+version = "0.2.0"
 edition = "2021"
-description = "Compilador de UnrealScript 2.x (.uc do fork -> .u/pacote UE2), roda no CI."
+description = "UnrealScript source inventory and portable IR compiler for Postal 2 scripts."
 authors = ["havaianasdestruido"]
 
 [[bin]]
 name = "uscc"
 path = "src/main.rs"
 
-# Fase 00: esqueleto vazio. Fase 02 implementa lexer/parser de UnrealScript,
-# geracao de bytecode (tokens EX_*), tabela de nomes/imports/exports e
-# tratamento de #exec (registro de referencias de assets).
+# Phase 02 fallback IR: dependency-free so builds remain deterministic/offline.
 [dependencies]
 
 [profile.release]
