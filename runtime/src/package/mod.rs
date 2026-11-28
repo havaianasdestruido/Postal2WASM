@@ -515,7 +515,7 @@ pub(crate) mod test_helpers {
         }
 
         // Write header at 0
-        let mut hdr = Vec::with_capacity(72);
+        let mut hdr = Vec::with_capacity(64);
         hdr.extend_from_slice(&super::UPACKAGE_MAGIC.to_le_bytes());
         hdr.extend_from_slice(&128u16.to_le_bytes()); // version
         hdr.extend_from_slice(&28u16.to_le_bytes()); // licensee_version (Postal 2)
