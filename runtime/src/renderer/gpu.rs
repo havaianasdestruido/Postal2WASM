@@ -756,7 +756,7 @@ impl WgpuRenderer {
         let white = DecodedTexture {
             width: 4,
             height: 4,
-            rgba: vec![255, 255, 255, 255; 16],
+            rgba: [255u8, 255, 255, 255].repeat(16),
         };
         let (lightmap_texture, lightmap_view) =
             upload_texture(&device, &queue, &white, "lightmap-texture");
@@ -1362,7 +1362,7 @@ impl WgpuRenderer {
         let decoded = DecodedTexture {
             width: 64,
             height: 64,
-            rgba: vec![color[0], color[1], color[2], color[3]; 64 * 64],
+            rgba: color.to_vec().repeat(64 * 64),
         };
         let (texture, view) =
             upload_texture(&self.device, &self.queue, &decoded, "albedo-texture");

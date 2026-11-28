@@ -45,13 +45,13 @@ impl Camera {
     /// Eixo de frente (X local) no espaco do mundo.
     pub fn forward(&self) -> Vec3 {
         let (x, _, _) = rotator_axes(self.rotation.0, self.rotation.1, self.rotation.2);
-        x
+        [x.0, x.1, x.2]
     }
 
     /// Eixo de cima (Z local) no espaco do mundo.
     pub fn up(&self) -> Vec3 {
         let (_, _, z) = rotator_axes(self.rotation.0, self.rotation.1, self.rotation.2);
-        z
+        [z.0, z.1, z.2]
     }
 
     /// Eixo da direita no espaco do mundo (`frente x cima`).

@@ -126,15 +126,15 @@ impl Mat4 {
     pub fn from_trs(pos: Vec3, rot: (i32, i32, i32), scale: Vec3) -> Self {
         let (x, y, z) = rotator_axes(rot.0, rot.1, rot.2);
         let mut m = [0.0f32; 16];
-        m[0] = x[0] * scale[0];
-        m[1] = x[1] * scale[0];
-        m[2] = x[2] * scale[0];
-        m[4] = y[0] * scale[1];
-        m[5] = y[1] * scale[1];
-        m[6] = y[2] * scale[1];
-        m[8] = z[0] * scale[2];
-        m[9] = z[1] * scale[2];
-        m[10] = z[2] * scale[2];
+        m[0] = x.0 * scale[0];
+        m[1] = x.1 * scale[0];
+        m[2] = x.2 * scale[0];
+        m[4] = y.0 * scale[1];
+        m[5] = y.1 * scale[1];
+        m[6] = y.2 * scale[1];
+        m[8] = z.0 * scale[2];
+        m[9] = z.1 * scale[2];
+        m[10] = z.2 * scale[2];
         m[12] = pos[0];
         m[13] = pos[1];
         m[14] = pos[2];

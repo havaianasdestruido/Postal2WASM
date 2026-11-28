@@ -296,7 +296,7 @@ impl Canvas {
             [sx / sw * 2.0 - 1.0, 1.0 - sy / sh * 2.0]
         };
         let mut out = Vec::new();
-        let mut quad = |x0: f32,
+        let quad = |x0: f32,
                         y0: f32,
                         x1: f32,
                         y1: f32,

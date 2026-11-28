@@ -107,7 +107,7 @@ impl BspSurf {
 }
 
 /// No da arvore BSP (plano + filhos; folhas referenciam superficies).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BspNode {
     /// Plano de divisao `(a, b, c, d)`.
     pub plane: [f32; 4],

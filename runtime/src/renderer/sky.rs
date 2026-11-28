@@ -114,8 +114,8 @@ pub fn sky_color(params: &SkyParams, direction: Vec3) -> [f32; 3] {
     ];
     // Disco solar.
     let sun_dot = vec3_dot(dir, vec3_normalize(params.sun_direction)).max(0.0);
-    let disc = sun_dot.powi(350.0);
-    let glow = sun_dot.powi(8.0) * 0.35;
+    let disc = sun_dot.powf(350.0);
+    let glow = sun_dot.powf(8.0) * 0.35;
     for i in 0..3 {
         color[i] += params.sun_color[i] * (disc + glow);
     }

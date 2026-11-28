@@ -10,7 +10,7 @@ use super::math::{vec3, vec3_normalize, Vec3};
 use crate::package::objects::TerrainData;
 
 /// Camada de textura do terreno (regiao do atlas).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TerrainLayer {
     /// Referencia da textura da camada.
     pub texture_ref: i32,
