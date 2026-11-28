@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Testes unitarios para o pipeline estatico (build_site.py e verify_dist.py)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class PipelineTests(unittest.TestCase):
+    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, *args],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+
+    def test_build_and_verify_with_hash_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_fork = tmp_path / "fork"
+            fake_fork.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=str(fake_fork), check=True)
+            subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=str(fake_fork), check=True)
+            subprocess.run(["git", "config", "user.name", "CI"], cwd=str(fake_fork), check=True)
+            (fake_fork / "Test.uc").write_text("class Test extends Object;\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=str(fake_fork), check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(fake_fork), check=True)
+            fork_sha_1 = subprocess.run(
+                ["git", "-C", str(fake_fork), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+
+            wasm_file = tmp_path / "postal2_runtime.wasm"
+            wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+            scripts_dir = tmp_path / "scripts"
+            scripts_dir.mkdir()
+            (scripts_dir / "scripts-index.json").write_text(
+                '{"usccVersion":"0.1.0","packageCount":1,"ucFileCount":1,"packages":["Core"]}\n',
+                encoding="utf-8",
+            )
+
+            dist_1 = tmp_path / "dist1"
+            res = self._run(
+                "scripts/build_site.py",
+                "--repo-root", ".",
+                "--web-dir", "web",
+                "--out-dir", str(dist_1),
+                "--wasm-file", str(wasm_file),
+                "--scripts-dir", str(scripts_dir),
+                "--fork-dir", str(fake_fork),
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            verify_res = self._run(
+                "scripts/verify_dist.py",
+                str(dist_1),
+                "--require-fork-sha",
+                "--expected-fork-sha", fork_sha_1,
+                "--require-wasm",
+            )
+            self.assertEqual(verify_res.returncode, 0, verify_res.stderr)
+
+            info_1 = json.loads((dist_1 / "build-info.json").read_text(encoding="utf-8"))
+            self.assertEqual(info_1["forkSha"], fork_sha_1)
+            sw_1 = (dist_1 / "sw.js").read_text(encoding="utf-8")
+
+            # Novo commit no fork + mudanca no wasm -> novo SHA e novo BUILD_HASH no sw.js
+            (fake_fork / "Test.uc").write_text("class Test extends Object; // v2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=str(fake_fork), check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "v2"], cwd=str(fake_fork), check=True)
+            fork_sha_2 = subprocess.run(
+                ["git", "-C", str(fake_fork), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00\x00")
+
+            dist_2 = tmp_path / "dist2"
+            res2 = self._run(
+                "scripts/build_site.py",
+                "--repo-root", ".",
+                "--web-dir", "web",
+                "--out-dir", str(dist_2),
+                "--wasm-file", str(wasm_file),
+                "--scripts-dir", str(scripts_dir),
+                "--fork-dir", str(fake_fork),
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            info_2 = json.loads((dist_2 / "build-info.json").read_text(encoding="utf-8"))
+            sw_2 = (dist_2 / "sw.js").read_text(encoding="utf-8")
+
+            self.assertEqual(info_2["forkSha"], fork_sha_2)
+            self.assertNotEqual(info_1["assets"]["wasm"], info_2["assets"]["wasm"])
+            self.assertNotEqual(sw_1, sw_2)
+
+            # Verifica que verify_dist rejeita HTML com texto visivel
+            (dist_2 / "index.html").write_text(
+                (dist_2 / "index.html").read_text(encoding="utf-8").replace(
+                    "<body>", "<body><h1>Titulo proibido</h1>"
+                ),
+                encoding="utf-8",
+            )
+            bad_verify = self._run("scripts/verify_dist.py", str(dist_2))
+            self.assertNotEqual(bad_verify.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

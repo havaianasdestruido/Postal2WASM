@@ -7,6 +7,7 @@ authors = ["havaianasdestruido"]
 
 [lib]
 path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
 
 # Fase 00: esqueleto vazio, sem dependencias para que compile offline.
 # Fase 03 adiciona: wasm-bindgen, web-sys, wgpu (renderer WebGPU).

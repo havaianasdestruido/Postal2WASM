@@ -1,0 +1,190 @@
+name: Build and Deploy to GitHub Pages
+
+on:
+  repository_dispatch:
+    types: [p2script-updated]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      fork_ref:
+        description: 'Branch/ref de havaianasdestruido/p2unrealscript'
+        required: false
+        default: 'master'
+        type: string
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BINARYEN_VERSION: 'version_133'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      fork_sha: ${{ steps.fork_meta.outputs.fork_sha }}
+
+    steps:
+      - name: Checkout Postal2WASM
+        uses: actions/checkout@v4
+
+      - name: Checkout p2unrealscript fork
+        uses: actions/checkout@v4
+        with:
+          repository: havaianasdestruido/p2unrealscript
+          ref: ${{ inputs.fork_ref || 'master' }}
+          path: p2script
+
+      - name: Extract fork metadata
+        id: fork_meta
+        env:
+          DISPATCH_FORK_SHA: ${{ github.event.client_payload.fork_sha }}
+        run: |
+          FORK_SHA="$(git -C p2script rev-parse HEAD)"
+          FORK_SHORT_SHA="$(git -C p2script rev-parse --short=7 HEAD)"
+          FORK_DATE="$(git -C p2script show -s --format=%cI HEAD)"
+          echo "fork_sha=${FORK_SHA}" >> "$GITHUB_OUTPUT"
+          echo "fork_short_sha=${FORK_SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "fork_date=${FORK_DATE}" >> "$GITHUB_OUTPUT"
+          echo "Fork SHA: ${FORK_SHA} (${FORK_DATE})"
+          if [ -n "$DISPATCH_FORK_SHA" ]; then
+            echo "Dispatch payload fork_sha: ${DISPATCH_FORK_SHA}"
+          fi
+
+      - name: Setup Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust toolchain crates and build targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            runtime/target
+            tools/uscc/target
+          key: ${{ runner.os }}-rust-${{ hashFiles('runtime/Cargo.toml', 'tools/uscc/Cargo.toml', 'runtime/Cargo.lock', 'tools/uscc/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-
+
+      - name: Cache Binaryen (wasm-opt)
+        id: cache_binaryen
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/binaryen
+          key: ${{ runner.os }}-binaryen-${{ env.BINARYEN_VERSION }}
+
+      - name: Install Binaryen (wasm-opt)
+        run: |
+          if [ ! -x "$HOME/.local/binaryen/bin/wasm-opt" ]; then
+            mkdir -p "$HOME/.local/binaryen" /tmp/binaryen
+            TARBALL="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+            BASE_URL="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}"
+            curl -fsSL "${BASE_URL}/${TARBALL}" -o "/tmp/binaryen/${TARBALL}"
+            curl -fsSL "${BASE_URL}/${TARBALL}.sha256" -o "/tmp/binaryen/${TARBALL}.sha256"
+            EXPECTED_SHA="$(awk '{print $1}' "/tmp/binaryen/${TARBALL}.sha256")"
+            ACTUAL_SHA="$(sha256sum "/tmp/binaryen/${TARBALL}" | awk '{print $1}')"
+            if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+              echo "::error::SHA-256 mismatch for ${TARBALL}: expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}"
+              exit 1
+            fi
+            tar -xzf "/tmp/binaryen/${TARBALL}" --strip-components=1 -C "$HOME/.local/binaryen"
+            rm -rf /tmp/binaryen
+          fi
+          echo "$HOME/.local/binaryen/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/binaryen/bin/wasm-opt" --version
+
+      - name: Cache compiled scripts (keyed by fork SHA)
+        id: cache_scripts
+        uses: actions/cache@v4
+        with:
+          path: .build/scripts
+          key: ${{ runner.os }}-p2scripts-${{ steps.fork_meta.outputs.fork_sha }}-${{ hashFiles('tools/uscc/Cargo.toml', 'tools/uscc/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-p2scripts-${{ steps.fork_meta.outputs.fork_sha }}-
+
+      - name: Build uscc
+        run: cargo build --release --manifest-path tools/uscc/Cargo.toml
+
+      - name: Compile UnrealScript from fork
+        run: |
+          if [ "${{ steps.cache_scripts.outputs.cache-hit }}" != "true" ] || [ ! -f .build/scripts/scripts-index.json ]; then
+            mkdir -p .build/scripts
+            tools/uscc/target/release/uscc p2script .build/scripts
+          else
+            echo "Using cached script artifacts for fork ${{ steps.fork_meta.outputs.fork_sha }}"
+          fi
+
+      - name: Build and optimize WASM runtime
+        run: |
+          mkdir -p .build
+          cargo test --manifest-path runtime/Cargo.toml
+          cargo build --release --target wasm32-unknown-unknown --manifest-path runtime/Cargo.toml
+          wasm-opt -O3 \
+            runtime/target/wasm32-unknown-unknown/release/postal2_runtime.wasm \
+            -o .build/postal2_runtime.wasm
+
+      - name: Run static pipeline unit tests
+        run: python3 -m unittest scripts/test_pipeline.py -v
+
+      - name: Assemble static site bundle (dist/)
+        env:
+          FORK_REF: ${{ inputs.fork_ref || 'master' }}
+        run: |
+          python3 scripts/build_site.py \
+            --repo-root . \
+            --web-dir web \
+            --out-dir dist \
+            --wasm-file .build/postal2_runtime.wasm \
+            --scripts-dir .build/scripts \
+            --fork-dir p2script \
+            --fork-ref "$FORK_REF" \
+            --trigger "${{ github.event_name }}" \
+            --run-id "${{ github.run_id }}"
+
+      - name: Verify dist/ bundle
+        run: |
+          python3 scripts/verify_dist.py dist \
+            --require-fork-sha \
+            --expected-fork-sha "${{ steps.fork_meta.outputs.fork_sha }}" \
+            --require-wasm
+          node --check dist/sw.js
+          node --check "dist/$(jq -r '.assets.loader' dist/build-info.json)"
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' ||
+       github.event_name == 'repository_dispatch' ||
+       github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch')
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
