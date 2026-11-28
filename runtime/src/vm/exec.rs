@@ -504,28 +504,55 @@ impl VirtualMachine {
                     frame.vstack.push(if *is_post { old_val } else { new_val });
                 }
                 Op::DynArrayInsert => {
-                    let count = pop_val(frame).as_int().max(0) as usize;
-                    let idx = pop_val(frame).as_int().max(0) as usize;
+                    let arg1 = pop_val(frame);
+                    let arg0 = pop_val(frame);
                     if let Some(lref) = frame.lstack.pop() {
-                        let mut arr = match self.read_lval(frame, &lref) {
-                            UValue::Array(v) => v,
-                            _ => Vec::new(),
-                        };
-                        let pos = idx.min(arr.len());
-                        arr.splice(pos..pos, std::iter::repeat_n(UValue::None, count));
-                        self.write_lval(frame, &lref, UValue::Array(arr));
+                        match self.read_lval(frame, &lref) {
+                            UValue::Object(obj_id) if obj_id.is_some() => {
+                                let _ = self.call_function_with_vfs(
+                                    vfs,
+                                    obj_id,
+                                    "Insert",
+                                    &[arg0, arg1],
+                                )?;
+                            }
+                            other => {
+                                let count = arg1.as_int().max(0) as usize;
+                                let idx = arg0.as_int().max(0) as usize;
+                                let mut arr = match other {
+                                    UValue::Array(v) => v,
+                                    _ => Vec::new(),
+                                };
+                                let pos = idx.min(arr.len());
+                                arr.splice(pos..pos, std::iter::repeat_n(UValue::None, count));
+                                self.write_lval(frame, &lref, UValue::Array(arr));
+                            }
+                        }
                     }
                 }
                 Op::DynArrayRemove => {
-                    let count = pop_val(frame).as_int().max(0) as usize;
-                    let idx = pop_val(frame).as_int().max(0) as usize;
+                    let arg1 = pop_val(frame);
+                    let arg0 = pop_val(frame);
                     if let Some(lref) = frame.lstack.pop() {
-                        if let UValue::Array(mut arr) = self.read_lval(frame, &lref) {
-                            if idx < arr.len() {
-                                let end = (idx + count).min(arr.len());
-                                arr.drain(idx..end);
-                                self.write_lval(frame, &lref, UValue::Array(arr));
+                        match self.read_lval(frame, &lref) {
+                            UValue::Object(obj_id) if obj_id.is_some() => {
+                                let _ = self.call_function_with_vfs(
+                                    vfs,
+                                    obj_id,
+                                    "Remove",
+                                    &[arg0, arg1],
+                                )?;
                             }
+                            UValue::Array(mut arr) => {
+                                let count = arg1.as_int().max(0) as usize;
+                                let idx = arg0.as_int().max(0) as usize;
+                                if idx < arr.len() {
+                                    let end = (idx + count).min(arr.len());
+                                    arr.drain(idx..end);
+                                    self.write_lval(frame, &lref, UValue::Array(arr));
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }

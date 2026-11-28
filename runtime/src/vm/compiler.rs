@@ -876,7 +876,7 @@ impl<'a> ClassParser<'a> {
             self.pos += 1;
         }
 
-        let base_type = self.parse_type_spec(cls)?;
+        let base_type = self.parse_type_spec(cls, &mut flags)?;
         let mut props = Vec::new();
         loop {
             let name = self.expect_ident()?;
@@ -915,7 +915,11 @@ impl<'a> ClassParser<'a> {
         }
     }
 
-    fn parse_type_spec(&mut self, cls: &mut UClass) -> Result<PropType, String> {
+    fn parse_type_spec(
+        &mut self,
+        cls: &mut UClass,
+        flags: &mut PropFlags,
+    ) -> Result<PropType, String> {
         if self.check_kw("enum") {
             let en = self.parse_enum_decl(cls)?;
             let name = en.name.clone();
@@ -930,7 +934,23 @@ impl<'a> ClassParser<'a> {
         }
         if self.eat_kw("array") {
             self.expect_sym("<")?;
-            let inner = self.parse_type_spec(cls)?;
+            while let TokKind::Ident(m) = &self.peek().kind {
+                match m.to_ascii_lowercase().as_str() {
+                    "localized" => flags.is_localized = true,
+                    "config" => flags.is_config = true,
+                    "globalconfig" => {
+                        flags.is_config = true;
+                        flags.is_globalconfig = true;
+                    }
+                    "const" | "editconst" => flags.is_const = true,
+                    "transient" => flags.is_transient = true,
+                    "export" | "editinline" | "editinlineuse" | "editinlinenotify" | "init"
+                    | "noimport" => {}
+                    _ => break,
+                }
+                self.pos += 1;
+            }
+            let inner = self.parse_type_spec(cls, flags)?;
             self.expect_sym(">")?;
             return Ok(PropType::DynamicArray(Box::new(inner)));
         }
@@ -1254,6 +1274,18 @@ impl<'a> ClassParser<'a> {
     fn parse_param_type_spec(&mut self, cls: &UClass) -> Result<PropType, String> {
         if self.eat_kw("array") {
             self.expect_sym("<")?;
+            while let TokKind::Ident(m) = &self.peek().kind {
+                if matches!(
+                    m.to_ascii_lowercase().as_str(),
+                    "localized" | "config" | "globalconfig" | "const" | "editconst"
+                    | "transient" | "export" | "editinline" | "editinlineuse"
+                    | "editinlinenotify" | "init" | "noimport"
+                ) {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
             let inner = self.parse_param_type_spec(cls)?;
             self.expect_sym(">")?;
             return Ok(PropType::DynamicArray(Box::new(inner)));
@@ -1312,6 +1344,61 @@ fn classify_named_type(type_name: &str, cls: &UClass) -> PropType {
             }
         }
     }
+}
+
+fn has_two_arg_call_not_chained(tokens: &[LexToken], open_paren: usize) -> bool {
+    if !matches!(tokens.get(open_paren).map(|t| &t.kind), Some(TokKind::Sym(s)) if s == "(") {
+        return false;
+    }
+    let mut k = open_paren + 1;
+    let mut paren_d = 1usize;
+    let mut bracket_d = 0usize;
+    let mut commas = 0usize;
+    let mut non_empty_seg = false;
+    while k < tokens.len() && paren_d > 0 {
+        match &tokens[k].kind {
+            TokKind::Sym(s) if s == "(" => {
+                if paren_d == 1 && bracket_d == 0 {
+                    non_empty_seg = true;
+                }
+                paren_d += 1;
+            }
+            TokKind::Sym(s) if s == ")" => {
+                paren_d -= 1;
+                if paren_d == 0 {
+                    if commas != 1 || !non_empty_seg {
+                        return false;
+                    }
+                    let after = tokens.get(k + 1).map(|t| &t.kind);
+                    return !matches!(after, Some(TokKind::Sym(n)) if n == "." || n == "[");
+                }
+            }
+            TokKind::Sym(s) if s == "[" => {
+                if paren_d == 1 && bracket_d == 0 {
+                    non_empty_seg = true;
+                }
+                bracket_d += 1;
+            }
+            TokKind::Sym(s) if s == "]" => {
+                bracket_d = bracket_d.saturating_sub(1);
+            }
+            TokKind::Sym(s) if s == "," && paren_d == 1 && bracket_d == 0 => {
+                if !non_empty_seg {
+                    return false;
+                }
+                commas += 1;
+                non_empty_seg = false;
+            }
+            TokKind::Eof => return false,
+            _ => {
+                if paren_d == 1 && bracket_d == 0 {
+                    non_empty_seg = true;
+                }
+            }
+        }
+        k += 1;
+    }
+    false
 }
 
 fn split_return_and_name(tokens: &[LexToken], cls: &UClass) -> (Option<PropType>, String) {
@@ -2066,23 +2153,8 @@ impl<'a> BodyCompiler<'a> {
                 }
                 let member = p.expect_ident()?;
                 if p.check_sym("(") {
-                    let low = member.to_ascii_lowercase();
-                    if low == "insert" || low == "remove" {
-                        // Precisa operar sobre LValue quando possivel; caso em expressao, consome 2 args.
-                        p.expect_sym("(")?;
-                        self.parse_expr(p)?;
-                        p.expect_sym(",")?;
-                        self.parse_expr(p)?;
-                        p.expect_sym(")")?;
-                        // Sem LValue usa chamada de contexto generica.
-                        self.emit(Op::CallContext {
-                            name: member,
-                            args: vec![ArgSpec::Value, ArgSpec::Value],
-                        });
-                    } else {
-                        let args = self.parse_call_args(p)?;
-                        self.emit(Op::CallContext { name: member, args });
-                    }
+                    let args = self.parse_call_args(p)?;
+                    self.emit(Op::CallContext { name: member, args });
                 } else {
                     self.emit(Op::GetMember(member));
                 }
@@ -2366,7 +2438,7 @@ impl<'a> BodyCompiler<'a> {
                     if let Some(TokKind::Ident(m)) = p.tokens.get(scan + 1).map(|t| &t.kind) {
                         let ml = m.to_ascii_lowercase();
                         if (ml == "insert" || ml == "remove")
-                            && matches!(p.tokens.get(scan + 2).map(|t| &t.kind), Some(TokKind::Sym(ps)) if ps == "(")
+                            && has_two_arg_call_not_chained(p.tokens, scan + 2)
                         {
                             method_dot_pos = Some((scan, ml == "insert"));
                             break;
