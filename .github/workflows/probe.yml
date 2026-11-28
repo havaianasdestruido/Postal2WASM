@@ -54,9 +54,17 @@ jobs:
             tail -5 /tmp/wasm.txt
             echo '```'
             echo ''
+            echo 'Testes que falharam:'
+            echo '```'
+            grep -E "^(test .*FAILED|---- .* stdout ----|thread .*panicked)" -A8 /tmp/host.txt | head -400
+            echo '```'
+            echo 'Warnings:'
+            echo '```'
+            grep -E "^warning" -A4 /tmp/host.txt | head -60
+            echo '```'
             echo 'Detalhes host:'
             echo '```'
-            grep -E "^(error|  -->|error\[)" -A6 /tmp/host.txt | head -500
+            grep -E "^(error|  -->|error\[)" -A6 /tmp/host.txt | head -300
             echo '```'
             echo 'Detalhes wasm:'
             echo '```'
