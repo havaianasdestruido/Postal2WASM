@@ -477,6 +477,8 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     opts: RenderOptions,
+    /// Amostras MSAA efetivas (1 = desligado; limitado ao suportado).
+    msaa_samples: u32,
     // Pipelines.
     opaque_pipeline: wgpu::RenderPipeline,
     skinned_pipeline: wgpu::RenderPipeline,
@@ -627,7 +629,7 @@ impl WgpuRenderer {
             immediate_size: 0,
         });
         let scene_format = wgpu::TextureFormat::Rgba16Float;
-        let samples = opts.clamped().msaa_samples.clamp(1, 8);
+        let samples = opts.clamped().msaa_samples.clamp(1, 4);
         let opaque_pipeline = make_pipeline(
             &device,
             &world_layout,
@@ -826,6 +828,7 @@ impl WgpuRenderer {
             surface,
             config,
             opts: opts.clamped(),
+            msaa_samples: samples,
             opaque_pipeline,
             skinned_pipeline,
             particle_pipeline,
@@ -970,7 +973,7 @@ impl WgpuRenderer {
         let depth_view = self.depth_view.clone().ok_or("profundidade nao criada")?;
         let bloom_a_view = self.bloom_a_view.clone().ok_or("bloom A nao criado")?;
         let bloom_b_view = self.bloom_b_view.clone().ok_or("bloom B nao criado")?;
-        let use_msaa = self.opts.clamped().msaa_samples > 1 && msaa_view.is_some();
+        let use_msaa = self.msaa_samples > 1 && msaa_view.is_some();
 
         let frustum = camera.frustum(aspect);
         let visible = scene.cull(&frustum);
@@ -1403,7 +1406,7 @@ impl WgpuRenderer {
             return;
         }
         self.target_size = (internal_w, internal_h);
-        let samples = self.opts.msaa_samples.clamp(1, 8);
+        let samples = self.msaa_samples.max(1);
         let (scene_texture, scene_view) = make_target(
             &self.device,
             internal_w,

@@ -14,13 +14,13 @@ Runtime nativo de Postal 2 para WASM (Rust, alvo `wasm32-unknown-unknown`).
   resolução), pausa/retoma em `visibilitychange`, loop de
   `requestAnimationFrame`, métricas e publicação de
   `globalThis.__POSTAL2_METRICS__`.
-- `src/gpu.rs` — contexto WebGPU (wgpu, backend `webgpu`): adapter/device
-  **antes** da surface para que toda falha pré-canvas caia em
-  `draw_error_screen` (mensagem desenhada dentro do canvas em 2D, sem
-  página extra — ADR-006), pipeline WGSL, triângulo + HUD, tratamento de
-  `CurrentSurfaceTexture` (Outdated/Lost/Timeout/…).
-- `src/hud.rs` — HUD de debug (dígitos de 7 segmentos) em vértices NDC;
-  só é gerado com `?debug` (invisível por padrão).
+- contexto WebGPU (wgpu, backend `webgpu`) com adapter/device **antes** da
+  surface para que toda falha pré-canvas caia em `draw_error_screen`
+  (mensagem desenhada dentro do canvas em 2D, sem página extra — ADR-006);
+  na Fase 06 esse contexto passou a ser `src/renderer/gpu.rs`.
+- `src/hud.rs` — HUD de debug (dígitos de 7 segmentos) em vértices NDC
+  (helper puro da Fase 03, mantido e testado; o HUD da Fase 06 é o
+  `Canvas` UE2 do renderer).
 - `src/metrics.rs` — FPS/tempo de frame (puro, testado no host).
 - `src/sizing.rs` — backing store `css × devicePixelRatio` (puro, testado).
 - `src/shapes.rs` — triângulo base + rotação no CPU (puro, testado).
@@ -45,8 +45,46 @@ WebGL2 na Fase 03), ADR-007 (single-thread, sem SharedArrayBuffer/COOP/COEP).
   - `natives.rs` — 100% dos 467 callables `native`/`intrinsic` do fork (`Core`, `Engine`, `FPSGame`, `BaseFX`, `Editor`, `UWeb`) + stubs externos `IpDrv` e `Window` (rastreados em `docs/natives.md` via `scripts/scan_natives.py`).
   - `ini.rs`, `int_loc.rs`, `console.rs`, `savegame.rs`, `exec.rs` — `Postal2.ini`/`User.ini` e `.int` no VFS, `ConsoleCommand()`/`exec`, serialização `.usa` (`SaveGame`/`LoadGame`), `PostInitialize`, `boot_map_headless` e `Tick`.
 
-## Conteúdo planejado (phases 06–09)
+## Entregue na Fase 06 (renderer WebGPU)
 
-- `src/renderer.rs` — renderer WebGPU via wgpu (Phase 06)
+`src/renderer/` separa a lógica (Rust puro, testada no host) da execução em
+GPU (`wasm32`):
+
+- `math.rs`, `camera.rs` — vetor/matriz column-major compatível com WGSL,
+  câmera UE2 (posição + rotador) e frustum (extração de planos, testes de
+  esfera/AABB).
+- `bsp.rs` — formato de nível (superfícies, nós, zonas, portais, atores),
+  parse/serialize binário, PVS por flood fill e nível de demonstração.
+- `lightmap.rs` — atlas por shelf packing, luzes dinâmicas (ponto/spot/
+  direcional/ambiente) e uniform de 144 floats (`MAX_DYNAMIC_LIGHTS = 8`).
+- `material.rs` — grafo de materiais UE2 (`Texture`, `Combiner`, `Shader`,
+  `FinalBlend`, `TexPanner/Rotator/Scaler/Oscillator`, `ColorModifier`,
+  `Cubemap`, `ProjectorMaterial`): acumulação de UV e uniform de 32 floats.
+- `mesh.rs` — malhas estáticas/esqueletais, skinning (referência CPU igual à
+  do shader), amostragem de animação, `AttachToBone` e hook de ragdoll.
+- `terrain.rs`, `particles.rs` — terreno por heightmap (normais, 4 camadas) e
+  emitters UE2 (gravidade/arrasto, billboards, presets sangue/faísca).
+- `sky.rs`, `post.rs` — céu gradiente+sol, corona, fog de zona; bloom, blur de
+  dano, tela de morte, substâncias, vinheta, saturação e tonemap.
+- `framegraph.rs` — alvos (HDR/depth/bloom/surface) e passes em ordem
+  topológica com validação de dependências; `options.rs` — resolução interna,
+  FOV, VSync, qualidade, MSAA, bloom, luzes e partículas (INI `[Renderer]` e
+  query string). A persistência em OPFS fica para a Fase 09.
+- `canvas2d.rs`, `textures.rs` — `Canvas.DrawTile/DrawText/DrawRect` em
+  resolução virtual 640×480 com letterbox, fonte bitmap 5×7; decode de
+  texturas UE2 (P8/RGBA/BGRA/DXT1/3/5, inclusive em software) e atlas de fonte.
+- `input.rs` — mouse look (URU), WASD/setas, sprint, limite de pitch.
+- `scene.rs` — montagem da cena (culling por frustum, ordenação opaco/
+  transparente, atualização de partículas) e `Scene::demo()`.
+- `gpu.rs` (`wasm32`) — pipelines WGSL `WORLD`/`SCREEN`/`CANVAS` (opaco,
+  esqueletal, partículas, céu, bloom, composite, canvas), depth
+  `Depth32Float`, MSAA configurável, bind groups por material, upload de
+  texturas, execução do frame graph e HUD Canvas por cima do composite.
+
+Checklist e critérios de aceite: `PHASES.md` (Phase 06).
+
+## Conteúdo planejado (phases 07–09)
+
 - `src/audio.rs` — Web Audio API (Phase 07)
-- `src/input.rs` — Pointer Lock, teclado, mouse, gamepad (Phase 07)
+- `src/input.rs` — Pointer Lock, teclado, mouse, gamepad completos (Phase 07;
+  `src/renderer/input.rs` já cobre o movimento/mouse look da câmera)

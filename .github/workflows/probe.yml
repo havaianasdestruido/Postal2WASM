@@ -1,0 +1,62 @@
+name: probe
+
+# Workflow TEMPORARIO de diagnostico (removido antes do merge): compila no
+# host e no wasm32 e publica a saida como comentario no PR, porque os logs
+# do Actions nao sao acessiveis no ambiente de desenvolvimento.
+on:
+  push:
+    branches: [arena/642daaa6-postal2wasm]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Host tests
+        run: |
+          set +e
+          cargo test --manifest-path runtime/Cargo.toml > /tmp/host.txt 2>&1
+          echo "HOST_EXIT=$?" >> /tmp/host.txt
+
+      - name: Wasm build
+        run: |
+          set +e
+          cargo build --release --manifest-path runtime/Cargo.toml \
+            --target wasm32-unknown-unknown > /tmp/wasm.txt 2>&1
+          echo "WASM_EXIT=$?" >> /tmp/wasm.txt
+
+      - name: Publica resultado
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo 'PROBE RESULT'
+            echo ''
+            echo '```'
+            grep -E "^(error|warning)" /tmp/host.txt | head -60
+            tail -5 /tmp/host.txt
+            echo ''
+            echo '--- wasm ---'
+            grep -E "^(error|warning)" /tmp/wasm.txt | head -60
+            tail -5 /tmp/wasm.txt
+            echo '```'
+            echo ''
+            echo 'Detalhes (host, 120 linhas a partir do primeiro erro):'
+            echo '```'
+            awk '/^error/{f=1} f' /tmp/host.txt | head -120
+            echo '```'
+            echo 'Detalhes (wasm, 120 linhas a partir do primeiro erro):'
+            echo '```'
+            awk '/^error/{f=1} f' /tmp/wasm.txt | head -120
+            echo '```'
+          } > /tmp/comment.md
+          gh pr comment 8 --body-file /tmp/comment.md

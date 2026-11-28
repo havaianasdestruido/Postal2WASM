@@ -154,15 +154,28 @@
 
 **Objetivo:** visual fiel ao jogo original.
 
-- [ ] Pipeline base: frame graph, bind groups, buffers, depth, MSAA opcional.
-- [ ] **BSP** (superfícies, zonas, portais/visibilidade), **lightmaps**, luzes dinâmicas, fog de zona.
-- [ ] **Static meshes**, **skeletal meshes** (skinning em GPU), animações, `AttachToBone`, ragdoll hook (Phase 08).
-- [ ] **Materiais UE2:** `Texture`, `Combiner`, `Shader`, `FinalBlend`, `TexPanner/Rotator/Scaler/Oscillator`, `ColorModifier`, `Cubemap`, `ProjectorMaterial`.
-- [ ] **Terrain**, **Emitters/partículas**, sprites, decals/projectors (sangue!), corona, skybox/zonas de céu.
-- [ ] Pós-processo: bloom/blur de dano, tela de morte, efeitos de substâncias (cenas do Postal 2).
-- [ ] Shaders **WGSL** (traduzir fixed-function do UE2 para WGSL).
-- [ ] HUD/canvas 2D: `Canvas.DrawTile/DrawText`, fontes UE2, escala por resolução/aspect ratio.
-- [ ] Opções: resolução interna, FOV, VSync, qualidade (persistidas na Phase 09).
+- [x] Pipeline base: frame graph, bind groups, buffers, depth, MSAA opcional.
+- [x] **BSP** (superfícies, zonas, portais/visibilidade), **lightmaps**, luzes dinâmicas, fog de zona.
+- [x] **Static meshes**, **skeletal meshes** (skinning em GPU), animações, `AttachToBone`, ragdoll hook (Phase 08).
+- [x] **Materiais UE2:** `Texture`, `Combiner`, `Shader`, `FinalBlend`, `TexPanner/Rotator/Scaler/Oscillator`, `ColorModifier`, `Cubemap`, `ProjectorMaterial`.
+- [x] **Terrain**, **Emitters/partículas**, sprites, decals/projectors (sangue!), corona, skybox/zonas de céu.
+- [x] Pós-processo: bloom/blur de dano, tela de morte, efeitos de substâncias (cenas do Postal 2).
+- [x] Shaders **WGSL** (traduzir fixed-function do UE2 para WGSL).
+- [x] HUD/canvas 2D: `Canvas.DrawTile/DrawText`, fontes UE2, escala por resolução/aspect ratio.
+- [x] Opções: resolução interna, FOV, VSync, qualidade (persistidas na Phase 09).
+
+**Entregue:** `runtime/src/renderer/` — módulos puros testados no host
+(`math`, `camera`, `bsp`, `lightmap`, `material`, `mesh`, `terrain`,
+`particles`, `sky`, `post`, `framegraph`, `canvas2d`, `textures`, `options`,
+`input`, `scene`) + camada `renderer/gpu.rs` (wgpu 30: pipelines WORLD/
+SCREEN/CANVAS, depth `Depth32Float`, MSAA configurável, bind groups por
+material, atlas de lightmap, upload de texturas P8/RGBA/BGRA/DXT, passes do
+frame graph, HUD Canvas). A cena de demonstração (`Scene::demo`) percorre o
+mesmo caminho de desenho do jogo (sala BSP com lightmap, caixa estática,
+malha esqueletal com skinning/animação, terreno, partículas de sangue, céu com
+corona, luzes dinâmicas, pós-processamento e HUD). Opções em `[Renderer]` do
+INI e na query string (`?quality=low&fov=100&msaa=2&res=0.75`); a persistência
+em OPFS fica para a Phase 09.
 
 **Aceite:** mapa inicial renderiza com paridade visual aceitável vs. original; ≥ 60 fps em GPU integrada moderna em 1080p.
 
