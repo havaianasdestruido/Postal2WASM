@@ -38,26 +38,27 @@ fn find_p2script_dir() -> Option<PathBuf> {
 }
 
 fn build_synthetic_map_package() -> Vec<u8> {
-    let names = vec![
-        "None",
-        "Engine",
-        "Class",
-        "LevelInfo",
-        "LevelInfo0",
-        "PlayerStart",
-        "PlayerStart0",
-        "PathNode",
-        "PathNode0",
+    let names = [
+        "None",         // 0
+        "Engine",       // 1
+        "Class",        // 2
+        "LevelInfo",    // 3
+        "LevelInfo0",   // 4
+        "PlayerStart",  // 5
+        "PlayerStart0", // 6
+        "PathNode",     // 7
+        "PathNode0",    // 8
     ];
-    let imports = vec![
-        ("Engine", "Class", 0, "LevelInfo"),
-        ("Engine", "Class", 0, "PlayerStart"),
-        ("Engine", "Class", 0, "PathNode"),
+    let imports = [
+        (1, 2, 0, 3),
+        (1, 2, 0, 5),
+        (1, 2, 0, 7),
     ];
-    let exports = vec![
-        (-1, 0, 0, "LevelInfo0", vec![0u8]),
-        (-2, 0, 0, "PlayerStart0", vec![0u8]),
-        (-3, 0, 0, "PathNode0", vec![0u8]),
+    let empty = [0u8];
+    let exports = [
+        (-1, 0, 0, 4, empty.as_slice()),
+        (-2, 0, 0, 6, empty.as_slice()),
+        (-3, 0, 0, 8, empty.as_slice()),
     ];
     build_upackage(&names, &imports, &exports)
 }
@@ -451,7 +452,7 @@ fn full_fork_compilation_100_percent_natives_testinfo_savegame_and_headless_boot
     assert!((cov.coverage_percent - 100.0).abs() < 1e-9);
 
     // 3. Monta um mapa `.unr` sintetico no VFS e executa boot headless com `Engine.GameInfo` + `Engine.TestInfo`!
-    vfs.mount_file(
+    vfs.mount(
         VfsLayer::SiteAssets,
         "Maps/BootArena.unr",
         build_synthetic_map_package(),
@@ -495,7 +496,7 @@ fn full_fork_compilation_100_percent_natives_testinfo_savegame_and_headless_boot
     );
 
     // 4. Boot headless completo do single-player real do Postal 2 (`Postal2Game.P2GameInfoSingle` + `P2Player`)!
-    vfs.mount_file(
+    vfs.mount(
         VfsLayer::SiteAssets,
         "Maps/Monday.fuk",
         build_synthetic_map_package(),
@@ -564,7 +565,10 @@ fn full_fork_compilation_100_percent_natives_testinfo_savegame_and_headless_boot
     assert!(check_save_game(&vfs, 3));
 
     // Valida que `Save/Save3.usa` e um pacote binario UE2 `UPackage` autentico
-    let usa_bytes = vfs.read("Save/Save3.usa").expect("Save/Save3.usa no VFS");
+    let usa_bytes = vfs
+        .read("Save/Save3.usa")
+        .expect("Save/Save3.usa no VFS")
+        .to_vec();
     let parsed_usa = UPackage::parse(usa_bytes).expect("UPackage::parse em Save3.usa");
     assert!(parsed_usa.exports.len() >= 2);
 

@@ -51,7 +51,7 @@ pub fn check_save_game(vfs: &Vfs, slot: i32) -> bool {
     let Some(bytes) = vfs.read(&path) else {
         return false;
     };
-    UPackage::parse(bytes).is_ok()
+    UPackage::parse(bytes.to_vec()).is_ok()
 }
 
 /// Remove `Save/Save<Slot>.usa` da camada persistente (`ModsOpfs` + tombstone).
@@ -65,32 +65,32 @@ pub fn write_save_package(vfs: &mut Vfs, snapshot: &SavedWorldSnapshot) -> Resul
     let summary_bytes = encode_level_summary(snapshot);
     let world_bytes = encode_world_snapshot(snapshot);
 
-    let names = vec![
-        "None",
-        "Core",
-        "Engine",
-        "Package",
-        "Class",
-        "Object",
-        "LevelSummary",
-        "LevelSummary0",
-        "Postal2SaveState",
+    let names = [
+        "None",              // 0
+        "Core",              // 1
+        "Engine",            // 2
+        "Package",           // 3
+        "Class",             // 4
+        "Object",            // 5
+        "LevelSummary",      // 6
+        "LevelSummary0",     // 7
+        "Postal2SaveState",  // 8
     ];
-    // Imports:
+    // Imports (class_pkg, class_name, pkg_idx, obj_name):
     // index 0 -> -1: Class Engine.LevelSummary
     // index 1 -> -2: Class Core.Object
-    let imports = vec![
-        ("Core", "Class", 0, "LevelSummary"),
-        ("Core", "Class", 0, "Object"),
+    let imports = [
+        (1, 4, 0, 6),
+        (1, 4, 0, 5),
     ];
-    let exports = vec![
-        (-1i32, 0i32, 0i32, "LevelSummary0", summary_bytes),
-        (-2i32, 0i32, 0i32, "Postal2SaveState", world_bytes),
+    let exports = [
+        (-1i32, 0i32, 0i32, 7i32, summary_bytes.as_slice()),
+        (-2i32, 0i32, 0i32, 8i32, world_bytes.as_slice()),
     ];
 
     let pkg_bytes = build_upackage(&names, &imports, &exports);
     let path = save_slot_vfs_path(snapshot.slot);
-    vfs.mount_file(VfsLayer::ModsOpfs, &path, pkg_bytes);
+    vfs.mount(VfsLayer::ModsOpfs, &path, pkg_bytes);
     Ok(path)
 }
 
@@ -100,12 +100,16 @@ pub fn read_save_package(vfs: &Vfs, slot: i32) -> Result<SavedWorldSnapshot, Str
     let bytes = vfs
         .read(&path)
         .ok_or_else(|| format!("save slot {slot} nao encontrado em {path}"))?;
-    let pkg = UPackage::parse(bytes).map_err(|e| format!("UPackage invalido em {path}: {e}"))?;
+    let pkg = UPackage::parse(bytes.to_vec())
+        .map_err(|e| format!("UPackage invalido em {path}: {e}"))?;
 
     for (idx, exp) in pkg.exports.iter().enumerate() {
-        if pkg.name_str(exp.object_name).eq_ignore_ascii_case("postal2savestate") {
+        if pkg
+            .resolve_name(exp.object_name_index)
+            .is_some_and(|n| n.eq_ignore_ascii_case("postal2savestate"))
+        {
             let payload = pkg
-                .export_data(idx)
+                .export_bytes(idx)
                 .map_err(|e| format!("erro lendo export Postal2SaveState: {e}"))?;
             return decode_world_snapshot(payload);
         }

@@ -21,7 +21,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::package::objects::LevelData;
 use crate::package::UPackage;
 use crate::vfs::{decode_text_bytes, Vfs};
 
@@ -1513,24 +1512,23 @@ impl VirtualMachine {
         ];
         for cand in &map_vfs_candidates {
             if let Some(bytes) = vfs.read(cand).map(|b| b.to_vec()) {
-                if let Ok(pkg) = UPackage::parse(&bytes) {
-                    if let Ok(level_data) = LevelData::parse(&pkg) {
-                        for exp in &level_data.actor_exports {
-                            if exp.class_name.eq_ignore_ascii_case("levelinfo")
-                                || exp.class_name.eq_ignore_ascii_case("package")
-                            {
-                                continue;
-                            }
-                            if self.classes.contains_key(&exp.class_name.to_ascii_lowercase()) {
-                                let _ = self.spawn_actor(
-                                    vfs,
-                                    &exp.class_name,
-                                    ObjectId::NONE,
-                                    None,
-                                    (0.0, 0.0, 0.0),
-                                    (0, 0, 0),
-                                );
-                            }
+                if let Ok(pkg) = UPackage::parse(bytes) {
+                    for exp in pkg.list_objects() {
+                        if exp.class_name.eq_ignore_ascii_case("levelinfo")
+                            || exp.class_name.eq_ignore_ascii_case("package")
+                            || exp.class_name.eq_ignore_ascii_case("class")
+                        {
+                            continue;
+                        }
+                        if self.classes.contains_key(&exp.class_name.to_ascii_lowercase()) {
+                            let _ = self.spawn_actor(
+                                vfs,
+                                &exp.class_name,
+                                ObjectId::NONE,
+                                None,
+                                (0.0, 0.0, 0.0),
+                                (0, 0, 0),
+                            );
                         }
                     }
                 }
@@ -1864,7 +1862,12 @@ impl VirtualMachine {
             }
         }
 
-        self.actors.retain(|&a| !self.is_actor_deleted(a));
+        let heap = &self.heap;
+        self.actors.retain(|&a| {
+            heap.get(a).is_some_and(|o| {
+                !o.pending_kill && !o.get_prop("bDeleteMe").is_some_and(UValue::as_bool)
+            })
+        });
         Ok(())
     }
 
