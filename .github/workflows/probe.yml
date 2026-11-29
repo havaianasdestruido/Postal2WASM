@@ -116,6 +116,23 @@ jobs:
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
           <script>
+          // EXPERIMENTO: root explicito de navigator.gpu + adapters no lado JS.
+          try {
+            globalThis.__ADAPTERS__ = [];
+            globalThis.__GPU__ = navigator.gpu;
+            const origRequestAdapter = GPU.prototype.requestAdapter;
+            GPU.prototype.requestAdapter = function (...args) {
+              return origRequestAdapter.apply(this, args).then((adapter) => {
+                if (adapter) {
+                  globalThis.__ADAPTERS__.push(adapter);
+                  console.log('adapter root @' + Math.round(performance.now()) + 'ms');
+                }
+                return adapter;
+              });
+            };
+          } catch (e) {
+            console.error('patch requestAdapter falhou: ' + e);
+          }
           // Diagnostico: erros de validacao do WebGPU nao sao reportados pelo
           // wgpu se ele nao chamar `poll`; escutamos direto no device.
           try {
