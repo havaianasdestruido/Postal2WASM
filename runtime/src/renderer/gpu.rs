@@ -18,7 +18,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
@@ -35,10 +35,13 @@ use super::shaders::{CANVAS_SHADER, SCREEN_SHADER, WORLD_SHADER};
 use super::sky::sky_uniforms;
 use super::textures::{font_atlas, DecodedTexture};
 
-/// Levantada pelo callback de `map_async` quando o buffer de captura fica
-/// pronto para leitura. O callback nao pode capturar `self` (precisa ser
-/// `Send` na assinatura do wgpu), entao ele so mexe nesta flag.
-static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
+/// Resultado do `map_async` do buffer de captura: 0 = aguardando, 1 = pronto,
+/// 2 = erro. O callback nao pode capturar `self` (precisa ser `Send` na
+/// assinatura do wgpu), entao ele so mexe neste estado global.
+static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
+const MAP_IDLE: u8 = 0;
+const MAP_OK: u8 = 1;
+const MAP_ERR: u8 = 2;
 
 /// Alinhamento/estrato dos uniforms por item (offset dinamico). O WebGPU
 /// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
@@ -842,11 +845,12 @@ impl WgpuRenderer {
 
         if capture_target.is_some() {
             if let Some(buffer) = self.capture_buffer.as_ref() {
-                CAPTURE_READY.store(false, Ordering::SeqCst);
+                CAPTURE_MAP.store(MAP_IDLE, Ordering::SeqCst);
                 buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                    if result.is_ok() {
-                        CAPTURE_READY.store(true, Ordering::SeqCst);
-                    }
+                    CAPTURE_MAP.store(
+                        if result.is_ok() { MAP_OK } else { MAP_ERR },
+                        Ordering::SeqCst,
+                    );
                 });
                 self.capture_state = CaptureState::Pending;
                 self.capture_wait_frames = 0;
@@ -947,12 +951,29 @@ impl WgpuRenderer {
         if self.capture_state != CaptureState::Pending {
             return None;
         }
-        if !CAPTURE_READY.swap(false, Ordering::SeqCst) {
-            self.capture_wait_frames += 1;
-            if self.capture_wait_frames > MAX_CAPTURE_WAIT_FRAMES {
+        match CAPTURE_MAP.swap(MAP_IDLE, Ordering::SeqCst) {
+            MAP_OK => {}
+            MAP_ERR => {
+                web_sys::console::log_1(
+                    &"[Postal2WASM] captura: map_async do buffer falhou".into(),
+                );
                 self.capture_state = CaptureState::Failed;
+                return None;
             }
-            return None;
+            _ => {
+                self.capture_wait_frames += 1;
+                if self.capture_wait_frames > MAX_CAPTURE_WAIT_FRAMES {
+                    web_sys::console::log_1(
+                        &format!(
+                            "[Postal2WASM] captura: map_async nao resolveu em {} frames",
+                            self.capture_wait_frames
+                        )
+                        .into(),
+                    );
+                    self.capture_state = CaptureState::Failed;
+                }
+                return None;
+            }
         }
         let (Some(buffer), (width, height)) = (self.capture_buffer.as_ref(), self.capture_size)
         else {
@@ -960,6 +981,9 @@ impl WgpuRenderer {
         };
         let slice = buffer.slice(..);
         let Ok(data) = slice.get_mapped_range() else {
+            web_sys::console::log_1(
+                &"[Postal2WASM] captura: get_mapped_range falhou".into(),
+            );
             self.capture_state = CaptureState::Failed;
             return None;
         };
