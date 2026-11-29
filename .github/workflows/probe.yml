@@ -273,7 +273,15 @@ jobs:
 
           // Bisseccao do loop: em que passo o device morre?
           const modes = {};
-          for (const [name, mode] of Object.entries({ normal: 0, sem_present: 1, sem_submit: 2, sem_render: 3 })) {
+          for (const [name, mode] of Object.entries({
+            normal: 0,
+            sem_present: 1,
+            sem_submit: 2,
+            sem_render: 3,
+            so_surface: 4,
+            com_uniforms: 5,
+            sem_captura: 6,
+          })) {
             const browser = await chromium.launch({ headless: true, args: flagSets.atual });
             const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
             await page.addInitScript((m) => {

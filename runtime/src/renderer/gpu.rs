@@ -748,6 +748,12 @@ impl WgpuRenderer {
                 return Err("WebGPU reportou erro de validacao".to_string());
             }
         };
+        if mode == 4 {
+            // Bisseccao: apenas adquirir e apresentar a textura da superficie.
+            self.queue.present(frame);
+            return Ok(());
+        }
+
         let surface_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -770,6 +776,11 @@ impl WgpuRenderer {
         // Sem isso todos os draws leriam o ultimo valor escrito no buffer,
         // porque `write_buffer` so e aplicado no submit.
         let slots = self.write_draw_uniforms(scene, &opaque, &transparent);
+        if mode == 5 {
+            // Bisseccao: uniforms escritos, nenhum passe gravado.
+            self.queue.present(frame);
+            return Ok(());
+        }
 
         let mut encoder = self
             .device
@@ -908,7 +919,7 @@ impl WgpuRenderer {
         // Com `?capture=1` o resultado vai para uma textura propria, que e
         // copiada para a CPU para os testes de fumaca. A passada de HUD
         // continua indo para a superficie.
-        let capture_target = self.prepare_capture();
+        let capture_target = if mode == 6 { None } else { self.prepare_capture() };
         {
             let bg = self.screen_bind_group(&scene_view, &bloom_a_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
