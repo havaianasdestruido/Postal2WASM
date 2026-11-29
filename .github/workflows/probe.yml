@@ -115,6 +115,7 @@ jobs:
           cat > /tmp/smoke/index.html <<'HTML'
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
+          <canvas id="probe" width="64" height="64" style="position:absolute;left:0;top:0;width:64px;height:64px"></canvas>
           <script type="module">
           try {
             const glue = await import('./postal2_runtime.js');
@@ -222,8 +223,48 @@ jobs:
               n += 3;
               colors.add((r >> 4) + ',' + (g >> 4) + ',' + (b >> 4));
             }
-            return { mean: n ? sum / n : 0, distinct: colors.size, w: img.width, h: img.height };
+            let green = 0;
+            for (let p = 0; p < Math.min(img.width * img.height, 64 * 64); p++) {
+              const i = p * ch;
+              if (img.data[i + 1] > 200 && img.data[i] < 80 && img.data[i + 2] < 80) green++;
+            }
+            return {
+              mean: n ? sum / n : 0,
+              distinct: colors.size,
+              w: img.width,
+              h: img.height,
+              greenPixels: green,
+            };
           };
+          // Canvas WebGPU sintetico (verde puro): se o screenshot captura este
+          // canvas mas o do jogo sai preto, o problema e do renderer.
+          const greenCanvas = async () => page.evaluate(async () => {
+            const c = document.getElementById('probe');
+            if (!navigator.gpu) return 'sem navigator.gpu';
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) return 'sem adapter';
+            const device = await adapter.requestDevice();
+            const ctx = c.getContext('webgpu');
+            const format = navigator.gpu.getPreferredCanvasFormat();
+            ctx.configure({ device, format, alphaMode: 'opaque' });
+            const draw = () => {
+              const enc = device.createCommandEncoder();
+              const pass = enc.beginRenderPass({
+                colorAttachments: [{
+                  view: ctx.getCurrentTexture().createView(),
+                  clearValue: { r: 0, g: 1, b: 0, a: 1 },
+                  loadOp: 'clear',
+                  storeOp: 'store',
+                }],
+              });
+              pass.end();
+              device.queue.submit([enc.finish()]);
+              requestAnimationFrame(draw);
+            };
+            draw();
+            return 'ok';
+          });
+
           const results = {};
           // 1) Padrao: MSAA 4x, bloom, resolucao interna 1.0.
           await page.goto('http://127.0.0.1:8765/index.html');
@@ -236,6 +277,7 @@ jobs:
               return { gpu: true, adapter: false, error: String(e) };
             }
           });
+          results.greenCanvas = await greenCanvas();
           results.default = { gpu, metrics: await waitFrames(30), pixels: await sample() };
 
           // 2) Resize: a surface e os targets sao recriados.
