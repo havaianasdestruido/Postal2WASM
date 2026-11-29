@@ -39,6 +39,8 @@ use super::textures::{font_atlas, DecodedTexture};
 /// 2 = erro. O callback nao pode capturar `self` (precisa ser `Send` na
 /// assinatura do wgpu), entao ele so mexe neste estado global.
 static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
+/// Resultado do `mapAsync` de diagnostico feito no `init`.
+static MAP_PROBE: AtomicU8 = AtomicU8::new(MAP_IDLE);
 const MAP_IDLE: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_ERR: u8 = 2;
@@ -100,6 +102,13 @@ struct GpuMesh {
 /// Renderer WebGPU da Fase 06.
 #[allow(dead_code)]
 pub struct WgpuRenderer {
+    /// Referencia JS de `navigator.gpu`. Mantida viva de proposito: alguns
+    /// navegadores amarram a "external instance reference" a ela, e sem isso
+    /// `mapAsync` (leitura de pixels) falha com `AbortError`.
+    js_gpu: wasm_bindgen::JsValue,
+    /// Resultado do `mapAsync` de um buffer pequeno criado no `init`
+    /// (diagnostico do smoke test).
+    map_probe: Option<wgpu::Buffer>,
     /// A instancia PRECISA viver enquanto o renderer existir: no backend WebGPU
     /// da web, descartar a instancia invalida o "external instance reference" e
     /// qualquer `mapAsync` posterior (leitura de pixels) e abortado com
@@ -177,6 +186,13 @@ impl WgpuRenderer {
     /// Inicializa o WebGPU e todos os pipelines. `Err(msg)` = WebGPU
     /// indisponivel (o chamador desenha a mensagem no canvas 2D).
     pub async fn init(canvas: HtmlCanvasElement, opts: &RenderOptions) -> Result<Self, String> {
+        // Referencia JS de `navigator.gpu`, mantida no renderer (ver campo).
+        let js_gpu = js_sys::Reflect::get(&js_sys::global(), &wasm_bindgen::JsValue::from_str("navigator"))
+            .ok()
+            .and_then(|nav| {
+                js_sys::Reflect::get(&nav, &wasm_bindgen::JsValue::from_str("gpu")).ok()
+            })
+            .unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance
@@ -469,8 +485,29 @@ impl WgpuRenderer {
             ],
         });
 
+        // Diagnostico: um `mapAsync` trivial logo depois do `init` mostra se a
+        // leitura de buffers funciona (e publica o resultado em
+        // `globalThis.__POSTAL2_METRICS__.mapProbe`).
+        let map_probe_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("map-probe"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&map_probe_buffer, 0, &[7u8; 256]);
+        map_probe_buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| {
+                MAP_PROBE.store(
+                    if result.is_ok() { MAP_OK } else { MAP_ERR },
+                    Ordering::SeqCst,
+                );
+            });
+
         Ok(Self {
+            js_gpu,
             instance,
+            map_probe: Some(map_probe_buffer),
             device,
             queue,
             surface,
@@ -1019,6 +1056,15 @@ impl WgpuRenderer {
     /// Estado atual da leitura do frame composto (para o smoke test).
     pub fn capture_state(&self) -> CaptureState {
         self.capture_state
+    }
+
+    /// Resultado do `mapAsync` de diagnostico: `"pending"`, `"ok"` ou `"error"`.
+    pub fn map_probe(&self) -> &'static str {
+        match MAP_PROBE.load(Ordering::SeqCst) {
+            MAP_OK => "ok",
+            MAP_ERR => "error",
+            _ => "pending",
+        }
     }
 
     /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.

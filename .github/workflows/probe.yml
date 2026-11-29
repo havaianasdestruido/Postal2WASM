@@ -193,6 +193,7 @@ jobs:
               metrics,
               capture: stats,
               captureState: metrics ? metrics.capture : null,
+              mapProbe: metrics ? metrics.mapProbe : null,
             };
           };
 

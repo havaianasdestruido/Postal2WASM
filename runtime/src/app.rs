@@ -491,6 +491,7 @@ impl State {
             "capture",
             &JsValue::from_str(self.renderer.capture_state().name()),
         );
+        set("mapProbe", &JsValue::from_str(self.renderer.map_probe()));
         set(
             "camera",
             &js_sys::Array::of3(
