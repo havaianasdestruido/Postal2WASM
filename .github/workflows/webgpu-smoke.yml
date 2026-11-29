@@ -1,11 +1,16 @@
-name: probe
+name: webgpu-smoke
 
-# Workflow TEMPORARIO de diagnostico (removido antes do merge): compila no
-# host e no wasm32 e publica a saida como comentario no PR, porque os logs
-# do Actions nao sao acessiveis no ambiente de desenvolvimento.
+# Smoke test do renderer WebGPU: valida o WGSL com o naga e roda o jogo de
+# verdade num Chromium headless (SwiftShader). Em `?offscreen=1` o renderer
+# desenha o frame sem swapchain e le os pixels de volta, entao o teste falha
+# se a imagem sair preta ou sem variacao de cor.
+#
+# O comentario no PR existe para inspecao rapida do resultado (sem isso, o
+# log do Actions so e acessivel pela interface web).
 on:
   push:
     branches: [arena/642daaa6-postal2wasm]
+  workflow_dispatch:
 
 permissions:
   contents: read
