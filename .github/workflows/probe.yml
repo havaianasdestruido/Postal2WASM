@@ -137,6 +137,17 @@ jobs:
           } catch (e) {
             console.error('patch requestDevice falhou: ' + e);
           }
+          // Diagnostico: quem chama device.destroy()?
+          try {
+            const origDestroy = GPUDevice.prototype.destroy;
+            GPUDevice.prototype.destroy = function () {
+              console.error('device.destroy() @' + Math.round(performance.now()) + 'ms: ' +
+                (new Error().stack || 'sem stack'));
+              return origDestroy.call(this);
+            };
+          } catch (e) {
+            console.error('patch destroy falhou: ' + e);
+          }
           // Diagnostico: mostra o motivo real da rejeicao de mapAsync.
           try {
             const orig = GPUBuffer.prototype.mapAsync;
