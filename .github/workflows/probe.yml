@@ -204,15 +204,48 @@ jobs:
 
           const results = {};
           results.default = await run('offscreen=1&debug');
+
+          // Redimensionar a pagina existente exercita a recriacao dos targets
+          // (o observer do app chama `resize`).
           await page.setViewportSize({ width: 1024, height: 640 });
-          results.resized = await run('offscreen=1', { frames: 30 });
+          {
+            let metrics = null;
+            for (let i = 0; i < 20; i++) {
+              await page.waitForTimeout(500);
+              metrics = await read('__POSTAL2_METRICS__');
+              if (metrics && metrics.width === 1024) break;
+            }
+            results.resized = {
+              metrics,
+              capture: await read('__POSTAL2_CAPTURE__'),
+              lost: await page.evaluate(() => globalThis.__LOST__ ?? []),
+            };
+          }
           await page.setViewportSize({ width: 800, height: 600 });
+
           results.low = await run('offscreen=1&quality=low');
           results.supersampled = await run('offscreen=1&res=2&fov=110&msaa=4&bloom=1');
-          // Caminho com swapchain: em Chromium headless + SwiftShader o device
-          // e derrubado ao apresentar no canvas, entao aqui so conferimos que o
-          // loop de frames avanca.
-          results.com_canvas = await run('debug', { expectCapture: false });
+
+          // Caminho com swapchain, em pagina propria: em Chromium headless +
+          // SwiftShader o device e derrubado ao apresentar no canvas, entao
+          // isto e apenas informativo (nao entra nas falhas).
+          results.com_canvas = await (async () => {
+            let extra = null;
+            try {
+              extra = await browser.newPage({ viewport: { width: 800, height: 600 } });
+              await extra.goto(`${base}?debug`, {
+                waitUntil: 'domcontentloaded',
+                timeout: 15000,
+              });
+            } catch (e) {
+              return { error: String(e), metrics: null, lost: [] };
+            }
+            await extra.waitForTimeout(4000);
+            const metrics = await extra.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
+            const lost = await extra.evaluate(() => globalThis.__LOST__ ?? []);
+            await extra.close();
+            return { metrics, lost };
+          })();
 
           const summary = {};
           for (const [k, r] of Object.entries(results)) {
