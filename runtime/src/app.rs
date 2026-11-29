@@ -404,6 +404,11 @@ impl State {
         {
             web_sys::console::log_1(&format!("[Postal2WASM] render: {e}").into());
         }
+
+        // `?capture=1`: publica o resumo dos pixels do frame composto.
+        if let Some(stats) = self.renderer.poll_capture() {
+            self.publish_capture(&stats);
+        }
     }
 
     /// Borda de descida do botao de gamepad conta como gesto de fullscreen.
@@ -413,6 +418,45 @@ impl State {
             self.on_gesture();
         }
         self.gamepad_was_pressed = pressed;
+    }
+
+    /// Publica `globalThis.__POSTAL2_CAPTURE__` com o resumo do frame lido da
+    /// GPU (`?capture=1`). Os testes de fumaca usam isso para provar que o
+    /// renderer desenhou de verdade, e nao apenas que o loop roda.
+    fn publish_capture(&self, stats: &crate::renderer::capture::PixelStats) {
+        let obj = js_sys::Object::new();
+        let set = |key: &str, value: &JsValue| {
+            let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(key), value);
+        };
+        set("width", &JsValue::from(stats.width));
+        set("height", &JsValue::from(stats.height));
+        set("meanLuma", &JsValue::from(stats.mean_luma));
+        set("distinctColors", &JsValue::from(stats.distinct_colors));
+        set("litPercent", &JsValue::from(stats.lit_percent));
+        set("samples", &JsValue::from(stats.samples));
+        set(
+            "rendered",
+            &JsValue::from_bool(crate::renderer::capture::looks_rendered(stats)),
+        );
+        let _ = js_sys::Reflect::set(
+            &js_sys::global(),
+            &JsValue::from_str("__POSTAL2_CAPTURE__"),
+            &obj,
+        );
+        if self.opts.debug {
+            web_sys::console::log_1(
+                &format!(
+                    "[Postal2WASM] captura: {}x{} luma={} cores={} acesos={}% renderizou={}",
+                    stats.width,
+                    stats.height,
+                    stats.mean_luma,
+                    stats.distinct_colors,
+                    stats.lit_percent,
+                    crate::renderer::capture::looks_rendered(stats),
+                )
+                .into(),
+            );
+        }
     }
 
     /// Publica `globalThis.__POSTAL2_METRICS__` (invisivel; util para debug

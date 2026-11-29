@@ -18,11 +18,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
 use super::camera::{camera_uniforms, Camera};
+use super::capture::{self, PixelStats};
 use super::framegraph::FrameGraph;
 use super::lightmap::lights_uniforms;
 use super::material::material_uniforms;
@@ -33,10 +35,18 @@ use super::shaders::{CANVAS_SHADER, SCREEN_SHADER, WORLD_SHADER};
 use super::sky::sky_uniforms;
 use super::textures::{font_atlas, DecodedTexture};
 
+/// Levantada pelo callback de `map_async` quando o buffer de captura fica
+/// pronto para leitura. O callback nao pode capturar `self` (precisa ser
+/// `Send` na assinatura do wgpu), entao ele so mexe nesta flag.
+static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
+
 /// Alinhamento/estrato dos uniforms por item (offset dinamico). O WebGPU
 /// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
 /// (256 e o valor garantido) e o bloco de material usa 128 bytes.
 const UNIFORM_STRIDE: u64 = 256;
+/// Tentativas de captura antes de desistir (evita loop infinito se a leitura
+/// de pixels falhar).
+const MAX_CAPTURE_ATTEMPTS: u32 = 4;
 /// Slots por frame: 1 (ceu) + malhas visiveis. 32 * 256 B = 8 KB, dentro do
 /// limite de `max_uniform_buffer_binding_size` do WebGPU (16 KB).
 const MAX_DRAW_SLOTS: usize = 32;
@@ -118,6 +128,13 @@ pub struct WgpuRenderer {
     font_view: wgpu::TextureView,
     // Cache de malhas.
     mesh_buffers: Vec<GpuMesh>,
+    // Leitura do frame composto (`?capture=1`, testes de fumaca).
+    capture_texture: Option<wgpu::Texture>,
+    capture_view: Option<wgpu::TextureView>,
+    capture_buffer: Option<wgpu::Buffer>,
+    capture_size: (u32, u32),
+    capture_attempts: u32,
+    capture_stats: Option<PixelStats>,
 }
 
 impl WgpuRenderer {
@@ -467,6 +484,12 @@ impl WgpuRenderer {
             font_texture,
             font_view,
             mesh_buffers: Vec::new(),
+            capture_texture: None,
+            capture_view: None,
+            capture_buffer: None,
+            capture_size: (0, 0),
+            capture_attempts: 0,
+            capture_stats: None,
         })
     }
 
@@ -712,13 +735,17 @@ impl WgpuRenderer {
             }
         }
 
-        // --- Pass E: composicao -> superficie ---
+        // --- Pass E: composicao -> superficie (ou textura de captura) ---
+        // Com `?capture=1` o resultado vai para uma textura propria, que e
+        // copiada para a CPU para os testes de fumaca. A passada de HUD
+        // continua indo para a superficie.
+        let capture_target = self.prepare_capture();
         {
             let bg = self.screen_bind_group(&scene_view, &bloom_a_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("composite-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &surface_view,
+                    view: capture_target.as_ref().unwrap_or(&surface_view),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -771,9 +798,139 @@ impl WgpuRenderer {
             }
         }
 
+        // Copia GPU->CPU do frame capturado (apos o Pass F, que nao escreve
+        // na textura de captura).
+        if capture_target.is_some() {
+            self.encode_capture_copy(&mut encoder);
+        }
+
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+
+        if capture_target.is_some() {
+            if let Some(buffer) = self.capture_buffer.as_ref() {
+                CAPTURE_READY.store(false, Ordering::SeqCst);
+                buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
+                    if result.is_ok() {
+                        CAPTURE_READY.store(true, Ordering::SeqCst);
+                    }
+                });
+            }
+        }
         Ok(())
+    }
+
+    /// Cria (uma vez) a textura/buffer de captura no tamanho atual da
+    /// superficie e devolve a view a usar como alvo da composicao.
+    ///
+    /// Devolve `None` quando a captura esta desligada, ja foi concluida ou
+    /// esgotou as tentativas.
+    fn prepare_capture(&mut self) -> Option<wgpu::TextureView> {
+        if !self.opts.capture_frame || self.capture_stats.is_some() {
+            return None;
+        }
+        if self.capture_attempts >= MAX_CAPTURE_ATTEMPTS {
+            return None;
+        }
+        let size = (self.config.width.max(1), self.config.height.max(1));
+        if self.capture_view.is_none() || self.capture_size != size {
+            let (width, height) = size;
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("capture-target"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                // O mesmo formato da superficie: o pipeline de composicao foi
+                // criado para ele.
+                format: self.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bytes_per_row = u64::from(capture::padded_bytes_per_row(width));
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("capture-buffer"),
+                size: bytes_per_row * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            self.capture_texture = Some(texture);
+            self.capture_view = Some(view);
+            self.capture_buffer = Some(buffer);
+            self.capture_size = size;
+        }
+        self.capture_attempts += 1;
+        self.capture_view.clone()
+    }
+
+    /// Enfileira `copy_texture_to_buffer` do frame capturado.
+    fn encode_capture_copy(&self, encoder: &mut wgpu::CommandEncoder) {
+        let (Some(texture), Some(buffer)) =
+            (self.capture_texture.as_ref(), self.capture_buffer.as_ref())
+        else {
+            return;
+        };
+        let (width, height) = self.capture_size;
+        if width == 0 || height == 0 {
+            return;
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(capture::padded_bytes_per_row(width)),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Resumo do frame capturado, quando a leitura GPU->CPU ja terminou.
+    ///
+    /// O chamador (loop do jogo) publica o resultado em
+    /// `globalThis.__POSTAL2_CAPTURE__`.
+    pub fn poll_capture(&mut self) -> Option<PixelStats> {
+        if self.capture_stats.is_some() {
+            return self.capture_stats;
+        }
+        if !CAPTURE_READY.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        let (Some(buffer), (width, height)) = (self.capture_buffer.as_ref(), self.capture_size)
+        else {
+            return None;
+        };
+        let slice = buffer.slice(..);
+        let Ok(data) = slice.get_mapped_range() else {
+            return None;
+        };
+        let swapped = matches!(
+            self.config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let stats = capture::analyze(&data, width, height, swapped);
+        drop(data);
+        buffer.unmap();
+        self.capture_stats = stats;
+        stats
     }
 
     /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.

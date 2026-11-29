@@ -64,6 +64,10 @@ pub struct RenderOptions {
     pub max_dynamic_lights: usize,
     /// Densidade de particulas (0.25 .. 2.0).
     pub particle_density: f32,
+    /// Le o frame composto de volta para a CPU (`?capture=1`) e publica o
+    /// resumo em `globalThis.__POSTAL2_CAPTURE__`. Fica desligado por padrao
+    /// (custa uma copia GPU->CPU por frame); usado pelos testes de fumaca.
+    pub capture_frame: bool,
 }
 
 impl Default for RenderOptions {
@@ -84,6 +88,7 @@ impl RenderOptions {
             bloom_enabled: true,
             max_dynamic_lights: 8,
             particle_density: 1.0,
+            capture_frame: false,
         }
     }
 
@@ -142,7 +147,8 @@ impl RenderOptions {
     /// Le as opcoes de uma query string de URL (`?quality=low&fov=100`).
     ///
     /// Chaves aceitas (case-insensitive): `res`/`internal_resolution_scale`,
-    /// `fov`, `vsync`, `quality`, `msaa`, `bloom`, `lights` e `particles`.
+    /// `fov`, `vsync`, `quality`, `msaa`, `bloom`, `lights`, `particles` e
+    /// `capture`.
     /// Chaves desconhecidas sao ignoradas; o resultado sai validado por
     /// [`RenderOptions::clamped`].
     pub fn from_query(query: &str) -> Self {
@@ -193,6 +199,9 @@ impl RenderOptions {
                     if let Ok(v) = value.parse::<f32>() {
                         out.particle_density = v;
                     }
+                }
+                "capture" | "capture_frame" | "screenshot" => {
+                    out.capture_frame = parse_bool(&value);
                 }
                 _ => {}
             }
@@ -372,6 +381,17 @@ mod tests {
         let o2 = RenderOptions::from_query("?quality=low&msaa=4&bloom=1");
         assert_eq!(o2.msaa_samples, 4);
         assert!(o2.bloom_enabled);
+    }
+
+    #[test]
+    fn capture_flag_is_opt_in() {
+        assert!(!RenderOptions::from_query("").capture_frame);
+        assert!(!RenderOptions::default_game().capture_frame);
+        assert!(RenderOptions::from_query("?capture=1").capture_frame);
+        assert!(RenderOptions::from_query("?debug&capture").capture_frame);
+        assert!(!RenderOptions::from_query("?capture=0").capture_frame);
+        // Nao entra no INI: e instrumentacao, nao preferencia do jogador.
+        assert!(!RenderOptions::from_query("?capture=1").to_ini().contains("apture"));
     }
 
     #[test]

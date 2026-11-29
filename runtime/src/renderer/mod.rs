@@ -9,8 +9,9 @@
 //!   terreno ([`terrain`]), emitters de particulas ([`particles`]), ceu,
 //!   coronas e fog de zona ([`sky`]), pos-processamento ([`post`]),
 //!   frame graph ([`framegraph`]), Canvas 2D/HUD ([`canvas2d`]), texturas
-//!   UE2 ([`textures`]), opcoes ([`options`]), entrada ([`input`]) e a
-//!   montagem da cena ([`scene`]).
+//!   UE2 ([`textures`]), opcoes ([`options`]), entrada ([`input`]), leitura
+//!   de pixels para testes de fumaca ([`capture`]) e a montagem da cena
+//!   ([`scene`]).
 //! * **WebGPU** (`wasm32`): [`gpu`] executa o frame graph, faz upload de
 //!   buffers/texturas e submete os passes com os shaders WGSL.
 //!
@@ -19,6 +20,7 @@
 
 pub mod bsp;
 pub mod camera;
+pub mod capture;
 pub mod canvas2d;
 pub mod framegraph;
 pub mod input;

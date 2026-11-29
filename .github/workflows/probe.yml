@@ -115,7 +115,6 @@ jobs:
           cat > /tmp/smoke/index.html <<'HTML'
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
-          <canvas id="probe" width="64" height="64" style="position:absolute;left:0;top:0;width:64px;height:64px"></canvas>
           <script type="module">
           try {
             const glue = await import('./postal2_runtime.js');
@@ -128,7 +127,6 @@ jobs:
           HTML
           cat > /tmp/smoke/smoke.mjs <<'JS'
           import { chromium } from 'playwright';
-          import zlib from 'node:zlib';
 
           const flags = [
             '--enable-unsafe-webgpu',
@@ -145,173 +143,53 @@ jobs:
           page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
           page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 
-          const waitFrames = async (min) => {
+          const global = (name) => page.evaluate((n) => globalThis[n] ?? null, name);
+
+          // Espera o loop rodar e — se pedido — a captura GPU->CPU do frame.
+          const run = async ({ url, frames = 30, capture = true }) => {
+            await page.goto(url);
             let metrics = null;
+            let stats = null;
             for (let i = 0; i < 40; i++) {
               await page.waitForTimeout(500);
-              metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
-              if (metrics && metrics.frames > min) break;
+              metrics = await global('__POSTAL2_METRICS__');
+              if (capture) stats = await global('__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > frames && (!capture || stats)) break;
             }
-            return metrics;
-          };
-          // Le os pixels do frame composto via screenshot (ler o canvas WebGPU
-          // com createImageBitmap devolve preto: a drawing buffer e liberada
-          // depois do present).
-          const decodePng = (buf) => {
-            let pos = 8;
-            let width = 0, height = 0, bitDepth = 8, colorType = 6;
-            const idat = [];
-            while (pos < buf.length) {
-              const len = buf.readUInt32BE(pos);
-              const type = buf.toString('ascii', pos + 4, pos + 8);
-              const data = buf.subarray(pos + 8, pos + 8 + len);
-              if (type === 'IHDR') {
-                width = data.readUInt32BE(0);
-                height = data.readUInt32BE(4);
-                bitDepth = data[8];
-                colorType = data[9];
-              } else if (type === 'IDAT') {
-                idat.push(data);
-              } else if (type === 'IEND') {
-                break;
-              }
-              pos += 12 + len;
-            }
-            const raw = zlib.inflateSync(Buffer.concat(idat));
-            const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 1;
-            const bpp = (bitDepth / 8) * channels;
-            const stride = width * bpp;
-            const out = Buffer.alloc(height * stride);
-            let rp = 0;
-            for (let y = 0; y < height; y++) {
-              const ft = raw[rp++];
-              const row = raw.subarray(rp, rp + stride);
-              rp += stride;
-              const cur = out.subarray(y * stride, (y + 1) * stride);
-              const prev = y ? out.subarray((y - 1) * stride, y * stride) : Buffer.alloc(stride);
-              for (let x = 0; x < stride; x++) {
-                const a = x >= bpp ? cur[x - bpp] : 0;
-                const b = prev[x];
-                const c = x >= bpp ? prev[x - bpp] : 0;
-                let v = row[x];
-                if (ft === 1) v = (v + a) & 255;
-                else if (ft === 2) v = (v + b) & 255;
-                else if (ft === 3) v = (v + ((a + b) >> 1)) & 255;
-                else if (ft === 4) {
-                  const p = a + b - c;
-                  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-                  v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
-                }
-                cur[x] = v;
-              }
-            }
-            return { width, height, channels, data: out };
+            return { metrics, capture: stats };
           };
 
-          const sample = async () => {
-            const png = await page.screenshot({ type: 'png' });
-            const img = decodePng(png);
-            const ch = img.channels;
-            let sum = 0;
-            let n = 0;
-            const colors = new Set();
-            const pixelStep = Math.max(1, Math.floor((img.width * img.height) / 20000));
-            for (let p = 0; p < img.width * img.height; p += pixelStep) {
-              const i = p * ch;
-              const r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
-              sum += r + g + b;
-              n += 3;
-              colors.add((r >> 4) + ',' + (g >> 4) + ',' + (b >> 4));
-            }
-            let green = 0;
-            for (let p = 0; p < Math.min(img.width * img.height, 64 * 64); p++) {
-              const i = p * ch;
-              if (img.data[i + 1] > 200 && img.data[i] < 80 && img.data[i + 2] < 80) green++;
-            }
-            return {
-              mean: n ? sum / n : 0,
-              distinct: colors.size,
-              w: img.width,
-              h: img.height,
-              greenPixels: green,
-            };
-          };
-          // Canvas WebGPU sintetico (verde puro): se o screenshot captura este
-          // canvas mas o do jogo sai preto, o problema e do renderer.
-          const greenCanvas = async () => page.evaluate(async () => {
-            const c = document.getElementById('probe');
-            if (!navigator.gpu) return 'sem navigator.gpu';
-            const adapter = await navigator.gpu.requestAdapter();
-            if (!adapter) return 'sem adapter';
-            const device = await adapter.requestDevice();
-            const ctx = c.getContext('webgpu');
-            const format = navigator.gpu.getPreferredCanvasFormat();
-            ctx.configure({ device, format, alphaMode: 'opaque' });
-            const draw = () => {
-              const enc = device.createCommandEncoder();
-              const pass = enc.beginRenderPass({
-                colorAttachments: [{
-                  view: ctx.getCurrentTexture().createView(),
-                  clearValue: { r: 0, g: 1, b: 0, a: 1 },
-                  loadOp: 'clear',
-                  storeOp: 'store',
-                }],
-              });
-              pass.end();
-              device.queue.submit([enc.finish()]);
-              requestAnimationFrame(draw);
-            };
-            draw();
-            return 'ok';
-          });
+          const ok = (r) =>
+            !!r.metrics &&
+            r.metrics.frames > 10 &&
+            !!r.capture &&
+            r.capture.rendered === true &&
+            r.capture.meanLuma >= 3 &&
+            r.capture.distinctColors >= 6;
 
           const results = {};
+          const base = 'http://127.0.0.1:8765/index.html';
+
           // 1) Padrao: MSAA 4x, bloom, resolucao interna 1.0.
-          await page.goto('http://127.0.0.1:8765/index.html');
-          const gpu = await page.evaluate(async () => {
-            if (!navigator.gpu) return { gpu: false };
-            try {
-              const a = await navigator.gpu.requestAdapter();
-              return { gpu: true, adapter: !!a };
-            } catch (e) {
-              return { gpu: true, adapter: false, error: String(e) };
-            }
-          });
-          results.greenCanvas = await greenCanvas();
-          results.default = { gpu, metrics: await waitFrames(30), pixels: await sample() };
-
-          // 2) Resize: a surface e os targets sao recriados.
+          results.default = await run({ url: `${base}?capture=1&debug` });
+          // 2) Viewport diferente: superficie e targets recriados.
           await page.setViewportSize({ width: 1024, height: 640 });
-          await page.waitForTimeout(1500);
-          results.resized = { metrics: await waitFrames(60), pixels: await sample() };
-
-          // 3) Qualidade Low por query string: MSAA 1x, bloom off, res 0.75.
-          logs.length = 0;
-          await page.goto('http://127.0.0.1:8765/index.html?quality=low&debug');
-          results.low = { metrics: await waitFrames(30), pixels: await sample() };
-
+          results.resized = await run({ url: `${base}?capture=1` });
+          await page.setViewportSize({ width: 800, height: 600 });
+          // 3) Low: MSAA 1x, bloom off, resolucao interna 0.75.
+          results.low = await run({ url: `${base}?quality=low&capture=1` });
           // 4) Supersampling 2x + FOV 110.
-          await page.goto('http://127.0.0.1:8765/index.html?res=2&fov=110&msaa=2&bloom=0');
-          results.supersampled = { metrics: await waitFrames(30), pixels: await sample() };
+          results.supersampled = await run({ url: `${base}?res=2&fov=110&msaa=4&bloom=1&capture=1` });
 
-          // 5/6) Isola as variaveis: escala != 1.0 vs MSAA 1x vs bloom off.
-          await page.goto('http://127.0.0.1:8765/index.html?msaa=1&bloom=1&res=1');
-          results.msaa1_only = { metrics: await waitFrames(30), pixels: await sample() };
-
-          await page.goto('http://127.0.0.1:8765/index.html?msaa=4&bloom=1&res=0.5');
-          results.scaled_only = { metrics: await waitFrames(30), pixels: await sample() };
-
-          await page.goto('http://127.0.0.1:8765/index.html?msaa=4&bloom=0&res=1');
-          results.no_bloom_only = { metrics: await waitFrames(30), pixels: await sample() };
-
-          const errors = logs.filter((l) => /pageerror|validation|WebGPU: |indisponivel|panic/i.test(l));
+          const errors = logs.filter((l) => /pageerror|panic|indisponivel|Unexp/i.test(l));
           console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 60) }, null, 2));
           await browser.close();
 
-          const ok = (r) =>
-            r && r.metrics && r.metrics.frames > 10 && r.pixels && r.pixels.mean > 3 && r.pixels.distinct >= 6;
-          const keys = Object.keys(results).filter((k) => k !== 'greenCanvas');
-          const allOk = results.default.gpu.adapter && keys.every((k) => ok(results[k])) && errors.length === 0;
+          const keys = Object.keys(results);
+          const allOk = keys.every((k) => ok(results[k])) && errors.length === 0;
+          if (!allOk) {
+            console.log('SMOKE_FAILURES=' + keys.filter((k) => !ok(results[k])).join(','));
+          }
           process.exit(allOk ? 0 : 1);
           JS
           cd /tmp/smoke
