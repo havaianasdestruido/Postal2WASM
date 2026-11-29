@@ -124,6 +124,9 @@ jobs:
             GPUAdapter.prototype.requestDevice = function (...args) {
               return origRequestDevice.apply(this, args).then((device) => {
                 device.__postal2Serial = ++deviceSerial;
+                // EXPERIMENTO: root explicito do device no lado JS.
+                globalThis.__DEVICES__ = globalThis.__DEVICES__ ?? [];
+                globalThis.__DEVICES__.push(device);
                 console.log(
                   'device #' + device.__postal2Serial + ' criado @' +
                     Math.round(performance.now()) + 'ms',
