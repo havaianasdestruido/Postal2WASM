@@ -133,7 +133,7 @@ mod tests {
         let mut data = vec![0u8; row * height as usize];
         for y in 0..height {
             for x in 0..width {
-                let i = y * row + x as usize * CHANNELS as usize;
+                let i = y as usize * row + x as usize * CHANNELS as usize;
                 let (r, g, b) = f(x, y);
                 data[i] = r;
                 data[i + 1] = g;

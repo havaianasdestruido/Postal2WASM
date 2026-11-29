@@ -479,6 +479,7 @@ mod tests {
             bloom_enabled: false,
             max_dynamic_lights: 4,
             particle_density: 0.5,
+            capture_frame: false,
         };
         let text = opts.to_ini();
         assert!(text.starts_with("[Renderer]"));
