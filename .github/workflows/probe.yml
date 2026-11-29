@@ -125,6 +125,12 @@ jobs:
                 device.addEventListener('uncapturederror', (event) => {
                   console.error('WebGPU uncaptured: ' + event.error.message);
                 });
+                device.lost.then((info) => {
+                  console.error(
+                    'device perdido @' + Math.round(performance.now()) + 'ms: ' +
+                      info.reason + ' ' + info.message,
+                  );
+                });
                 return device;
               });
             };
@@ -138,7 +144,8 @@ jobs:
               const promise = orig.call(this, mode, offset, size);
               promise.catch((e) =>
                 console.error(
-                  'mapAsync rejeitado: ' + e + ' (offset=' + offset + ', size=' + size +
+                  'mapAsync rejeitado @' + Math.round(performance.now()) + 'ms: ' + e +
+                    ' (offset=' + offset + ', size=' + size +
                     ', bufferSize=' + this.size + ', label=' + this.label +
                     ', mapState=' + this.mapState + ')',
                 ),
