@@ -403,7 +403,7 @@ jobs:
             echo '```'
             echo 'Smoke test (navegador):'
             echo '```'
-            head -120 /tmp/smoke.txt 2>/dev/null || echo 'sem saida'
+            head -400 /tmp/smoke.txt 2>/dev/null || echo 'sem saida'
             echo '```'
             echo 'WGSL (naga):'
             echo '```'
