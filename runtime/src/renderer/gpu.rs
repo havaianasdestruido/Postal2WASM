@@ -1159,32 +1159,6 @@ impl WgpuRenderer {
         )
     }
 
-    /// Estado atual da leitura do frame composto (para o smoke test).
-    pub fn capture_state(&self) -> CaptureState {
-        self.capture_state
-    }
-
-    /// Resultado do `mapAsync` de diagnostico: `"pending"`, `"ok"` ou `"error"`.
-    pub fn map_probe(&self) -> &'static str {
-        let name = |v: u8| match v {
-            MAP_OK => "ok",
-            MAP_ERR => "error",
-            _ => "pending",
-        };
-        let init = name(MAP_PROBE.load(Ordering::SeqCst));
-        let capture = name(MAP_PROBE2.load(Ordering::SeqCst));
-        // Sem alocacao no caminho quente: uma das tres combinacoes.
-        match (init, capture) {
-            ("ok", "ok") => "ok/ok",
-            ("ok", "error") => "ok/error",
-            (a, "pending") => match a {
-                "ok" => "ok/pending",
-                _ => "pending/pending",
-            },
-            _ => "error/-",
-        }
-    }
-
     /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.
     ///
     /// Slot 0 = ceu; slots seguintes = malhas (opacas primeiro, depois as
