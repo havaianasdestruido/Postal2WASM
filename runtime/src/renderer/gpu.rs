@@ -35,10 +35,21 @@ use super::shaders::{CANVAS_SHADER, SCREEN_SHADER, WORLD_SHADER};
 use super::sky::sky_uniforms;
 use super::textures::{font_atlas, DecodedTexture};
 
+/// Alinhamento/estrato dos uniforms por item (offset dinamico). O WebGPU
+/// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
+/// (256 e o valor garantido) e o bloco de material usa 128 bytes.
+const UNIFORM_STRIDE: u64 = 256;
+/// Slots por frame: 1 (ceu) + malhas visiveis. 32 * 256 B = 8 KB, dentro do
+/// limite garantido de uniform buffer binding (64 KB) e do alignment.
+const MAX_DRAW_SLOTS: usize = 32;
+
 /// Resultado do `map_async` do buffer de captura: 0 = aguardando, 1 = pronto,
 /// 2 = erro. O callback nao pode capturar `self` (precisa ser `Send` na
 /// assinatura do wgpu), entao ele so mexe neste estado global.
 static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
+const MAP_IDLE: u8 = 0;
+const MAP_OK: u8 = 1;
+const MAP_ERR: u8 = 2;
 
 /// Frames que a leitura GPU->CPU pode levar antes de desistir (evita ficar
 /// esperando para sempre se o `map_async` nunca resolver).
@@ -70,9 +81,6 @@ impl CaptureState {
         }
     }
 }
-/// Slots por frame: 1 (ceu) + malhas visiveis. 32 * 256 B = 8 KB, dentro do
-/// limite de `max_uniform_buffer_binding_size` do WebGPU (16 KB).
-const MAX_DRAW_SLOTS: usize = 32;
 
 /// Textura GPU (view + sampler compartilhado).
 struct GpuTexture {
