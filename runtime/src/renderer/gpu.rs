@@ -217,7 +217,8 @@ impl WgpuRenderer {
             immediate_size: 0,
         });
         let scene_format = wgpu::TextureFormat::Rgba16Float;
-        let samples = opts.clamped().msaa_samples.clamp(1, 4);
+        // O WebGPU garante apenas 1 e 4 amostras; `clamped()` normaliza.
+        let samples = opts.clamped().msaa_samples;
         let opaque_pipeline = make_pipeline(
             &device,
             &world_layout,

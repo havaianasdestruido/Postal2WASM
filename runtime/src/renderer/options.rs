@@ -342,6 +342,69 @@ mod tests {
     }
 
     #[test]
+    fn query_string_overrides_options() {
+        let o = RenderOptions::from_query("?quality=low&fov=100&msaa=4&bloom=0&res=0.75");
+        assert_eq!(o.quality, Quality::Low);
+        assert!((o.fov_deg - 100.0).abs() < 1e-6);
+        assert_eq!(o.msaa_samples, 4);
+        assert!(!o.bloom_enabled);
+        assert!((o.internal_resolution_scale - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn query_string_is_validated() {
+        // Valores fora do intervalo sao limitados.
+        let o = RenderOptions::from_query("fov=400&res=9&particles=9");
+        assert!((o.fov_deg - 120.0).abs() < 1e-6);
+        assert!((o.internal_resolution_scale - 2.0).abs() < 1e-6);
+        assert!((o.particle_density - 2.0).abs() < 1e-6);
+        assert_eq!(o.max_dynamic_lights, 8);
+    }
+
+    #[test]
+    fn query_string_preset_only_aplica_sem_chaves_explicitas() {
+        let o = RenderOptions::from_query("?quality=low");
+        assert_eq!(o.quality, Quality::Low);
+        assert_eq!(o.msaa_samples, 1);
+        assert!(!o.bloom_enabled);
+        assert!((o.internal_resolution_scale - 0.75).abs() < 1e-6);
+        // Chave explicita vence o preset.
+        let o2 = RenderOptions::from_query("?quality=low&msaa=4&bloom=1");
+        assert_eq!(o2.msaa_samples, 4);
+        assert!(o2.bloom_enabled);
+    }
+
+    #[test]
+    fn empty_query_keeps_defaults() {
+        assert_eq!(RenderOptions::from_query(""), RenderOptions::default_game());
+        assert_eq!(RenderOptions::from_query("?"), RenderOptions::default_game());
+        assert_eq!(
+            RenderOptions::from_query("?foo=bar"),
+            RenderOptions::default_game()
+        );
+    }
+
+    #[test]
+    fn msaa_only_allows_the_guaranteed_counts() {
+        // WebGPU garante 1 e 4 amostras; 2, 8 e 0 sao normalizados.
+        for (input, expected) in [(2u32, 1u32), (8, 4), (0, 1), (3, 1), (4, 4), (1, 1)] {
+            let o = RenderOptions {
+                msaa_samples: input,
+                ..RenderOptions::default_game()
+            }
+            .clamped();
+            assert_eq!(o.msaa_samples, expected, "msaa {input}");
+        }
+        // Presets usam apenas 1 ou 4.
+        for quality in [Quality::Low, Quality::Medium, Quality::High, Quality::Ultra] {
+            let mut o = RenderOptions::default_game();
+            o.quality = quality;
+            o.apply_quality();
+            assert!(matches!(o.msaa_samples, 1 | 4), "{quality:?}");
+        }
+    }
+
+    #[test]
     fn quality_presets_apply() {
         let mut opts = RenderOptions::default_game();
         opts.quality = Quality::Low;

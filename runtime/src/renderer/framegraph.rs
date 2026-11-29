@@ -78,7 +78,8 @@ impl FrameGraph {
         let (w, h) = opts.internal_size(screen_w, screen_h);
         let w = w.max(1);
         let h = h.max(1);
-        let msaa = opts.msaa_samples.clamp(1, 8);
+        // Somente 1 ou 4 amostras (as garantidas pelo WebGPU).
+        let msaa = opts.clamped().msaa_samples;
         let bloom_w = (w / 2).max(1);
         let bloom_h = (h / 2).max(1);
         let targets = vec![
