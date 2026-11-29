@@ -278,7 +278,7 @@ impl WgpuRenderer {
             "vs_opaque",
             "fs_opaque",
             scene_format,
-            true,
+            DepthMode::Write,
             wgpu::BlendState::REPLACE,
             Some(static_vertex_layout()),
             samples,
@@ -290,7 +290,7 @@ impl WgpuRenderer {
             "vs_skinned",
             "fs_opaque",
             scene_format,
-            true,
+            DepthMode::Write,
             wgpu::BlendState::REPLACE,
             Some(skinned_vertex_layout()),
             samples,
@@ -302,7 +302,7 @@ impl WgpuRenderer {
             "vs_particle",
             "fs_particle",
             scene_format,
-            true,
+            DepthMode::Write,
             alpha_blend(),
             Some(particle_vertex_layout()),
             samples,
@@ -314,7 +314,9 @@ impl WgpuRenderer {
             "vs_sky",
             "fs_sky",
             scene_format,
-            false,
+            // O ceu roda na world pass (que tem depth): precisa declarar o
+            // anexo, mas nao deve escrever profundidade.
+            DepthMode::ReadOnly,
             wgpu::BlendState::REPLACE,
             None,
             samples,
@@ -360,7 +362,7 @@ impl WgpuRenderer {
             "vs_canvas",
             "fs_canvas",
             surface_format,
-            false,
+            DepthMode::None,
             alpha_blend(),
             Some(canvas_vertex_layout()),
             1,
@@ -1532,6 +1534,44 @@ fn alpha_blend() -> wgpu::BlendState {
     }
 }
 
+/// Uso do depth buffer por um pipeline.
+///
+/// O WebGPU exige que o `depthStencil` do pipeline case com o anexo da
+/// render pass: usar um pipeline SEM depth dentro de uma pass COM depth
+/// invalida o command buffer inteiro (era o caso do ceu, que derrubava todos
+/// os draws do frame).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DepthMode {
+    /// Sem anexo de profundidade (passes de tela/HUD).
+    None,
+    /// Testa e escreve (opacos, skinned, particulas).
+    Write,
+    /// Testa sempre-verdadeiro e nao escreve (ceu, desenhado primeiro).
+    ReadOnly,
+}
+
+impl DepthMode {
+    fn state(self) -> Option<wgpu::DepthStencilState> {
+        match self {
+            Self::None => None,
+            Self::Write => Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            Self::ReadOnly => Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn make_pipeline(
     device: &wgpu::Device,
@@ -1540,7 +1580,7 @@ fn make_pipeline(
     vs_entry: &str,
     fs_entry: &str,
     format: wgpu::TextureFormat,
-    depth: bool,
+    depth: DepthMode,
     blend: wgpu::BlendState,
     vertex_layout: Option<wgpu::VertexBufferLayout<'_>>,
     samples: u32,
@@ -1579,17 +1619,7 @@ fn make_pipeline(
             front_face: wgpu::FrontFace::Ccw,
             ..Default::default()
         },
-        depth_stencil: if depth {
-            Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            })
-        } else {
-            None
-        },
+        depth_stencil: depth.state(),
         multisample: wgpu::MultisampleState {
             count: samples.max(1),
             mask: !0,
