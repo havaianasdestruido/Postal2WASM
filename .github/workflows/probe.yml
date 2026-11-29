@@ -174,6 +174,27 @@ jobs:
           const results = {};
           const base = 'http://127.0.0.1:8765/index.html';
 
+          // Diagnostico: leitura de buffer (mapAsync) funciona neste navegador?
+          results.mapTest = await page.evaluate(async () => {
+            try {
+              const adapter = await navigator.gpu.requestAdapter();
+              if (!adapter) return { ok: false, error: 'sem adapter' };
+              const device = await adapter.requestDevice();
+              const buffer = device.createBuffer({
+                size: 256,
+                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+              });
+              device.queue.writeBuffer(buffer, 0, new Uint8Array(256).fill(7));
+              await buffer.mapAsync(GPUMapMode.READ);
+              const bytes = new Uint8Array(buffer.getMappedRange());
+              const value = bytes[0];
+              buffer.unmap();
+              return { ok: value === 7, value };
+            } catch (e) {
+              return { ok: false, error: String(e) };
+            }
+          });
+
           // 1) Padrao: MSAA 4x, bloom, resolucao interna 1.0.
           results.default = await run({ url: `${base}?capture=1&debug` });
           // 2) Viewport diferente: superficie e targets recriados.
