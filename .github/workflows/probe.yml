@@ -115,6 +115,24 @@ jobs:
           cat > /tmp/smoke/index.html <<'HTML'
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
+          <script>
+          // Diagnostico: mostra o motivo real da rejeicao de mapAsync.
+          try {
+            const orig = GPUBuffer.prototype.mapAsync;
+            GPUBuffer.prototype.mapAsync = function (mode, offset, size) {
+              const promise = orig.call(this, mode, offset, size);
+              promise.catch((e) =>
+                console.error(
+                  'mapAsync rejeitado: ' + e + ' (offset=' + offset + ', size=' + size +
+                    ', bufferSize=' + this.size + ')',
+                ),
+              );
+              return promise;
+            };
+          } catch (e) {
+            console.error('patch mapAsync falhou: ' + e);
+          }
+          </script>
           <script type="module">
           try {
             const glue = await import('./postal2_runtime.js');
