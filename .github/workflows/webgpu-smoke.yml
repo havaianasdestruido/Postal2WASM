@@ -1,0 +1,334 @@
+name: webgpu-smoke
+
+# Smoke test do renderer WebGPU: valida o WGSL com o naga e roda o jogo de
+# verdade num Chromium headless (SwiftShader). Em `?offscreen=1` o renderer
+# desenha o frame sem swapchain e le os pixels de volta, entao o teste falha
+# se a imagem sair preta ou sem variacao de cor.
+#
+# O comentario no PR existe para inspecao rapida do resultado (sem isso, o
+# log do Actions so e acessivel pela interface web).
+on:
+  push:
+    branches: [arena/642daaa6-postal2wasm]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Host tests
+        run: |
+          set +e
+          cargo test --manifest-path runtime/Cargo.toml > /tmp/host.txt 2>&1
+          echo "HOST_EXIT=$?" >> /tmp/host.txt
+
+      - name: Wasm build
+        run: |
+          set +e
+          cargo build --release --manifest-path runtime/Cargo.toml \
+            --target wasm32-unknown-unknown > /tmp/wasm.txt 2>&1
+          echo "WASM_EXIT=$?" >> /tmp/wasm.txt
+
+      - name: Extrai e valida os shaders WGSL (naga)
+        run: |
+          set -e
+          mkdir -p /tmp/wgsl
+          python3 - <<'EOF'
+          import re, pathlib
+          src = pathlib.Path("runtime/src/renderer/shaders.rs").read_text()
+          for name in ("WORLD_SHADER", "SCREEN_SHADER", "CANVAS_SHADER"):
+              m = re.search(name + r': &str = r#"(.*?)"#;', src, re.S)
+              assert m, name
+              pathlib.Path("/tmp/wgsl/" + name + ".wgsl").write_text(m.group(1))
+              print("extraido", name)
+          EOF
+          mkdir -p /tmp/wgslcheck/src
+          cat > /tmp/wgslcheck/Cargo.toml <<'EOF'
+          [package]
+          name = "wgslcheck"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          naga = { version = "30", features = ["wgsl-in"] }
+          EOF
+          cat > /tmp/wgslcheck/src/main.rs <<'EOF'
+          fn main() {
+              let mut ok = true;
+              for name in ["WORLD_SHADER", "SCREEN_SHADER", "CANVAS_SHADER"] {
+                  let path = format!("/tmp/wgsl/{name}.wgsl");
+                  let src = std::fs::read_to_string(&path).unwrap();
+                  match naga::front::wgsl::parse_str(&src) {
+                      Ok(module) => {
+                          let mut validator = naga::valid::Validator::new(
+                              naga::valid::ValidationFlags::all(),
+                              naga::valid::Capabilities::empty(),
+                          );
+                          match validator.validate(&module) {
+                              Ok(_) => println!("{name}: OK"),
+                              Err(e) => {
+                                  ok = false;
+                                  println!("{name}: ERRO DE VALIDACAO: {e:?}");
+                              }
+                          }
+                      }
+                      Err(e) => {
+                          ok = false;
+                          println!("{name}: ERRO DE PARSE: {}", e.emit_to_string(&src));
+                      }
+                  }
+              }
+              if !ok {
+                  std::process::exit(1);
+              }
+          }
+          EOF
+          cd /tmp/wgslcheck && cargo run -q > /tmp/wgsl.txt 2>&1 || true
+          sed -i 's/\x1b\[[0-9;]*m//g' /tmp/wgsl.txt
+          cat /tmp/wgsl.txt
+
+      - name: Smoke test no navegador (Chromium + WebGPU/SwiftShader)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/smoke
+          if [ ! -x /tmp/wasm-bindgen-bin/wasm-bindgen ]; then
+            mkdir -p /tmp/wasm-bindgen-bin /tmp/wb
+            TARBALL="wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz"
+            curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/${TARBALL}" -o "/tmp/wb/${TARBALL}"
+            mkdir -p /tmp/wb/extract
+            tar -xzf "/tmp/wb/${TARBALL}" -C /tmp/wb/extract
+            cp "$(find /tmp/wb/extract -type f -name wasm-bindgen | head -n1)" /tmp/wasm-bindgen-bin/wasm-bindgen
+            chmod +x /tmp/wasm-bindgen-bin/wasm-bindgen
+          fi
+          /tmp/wasm-bindgen-bin/wasm-bindgen --target web --no-typescript \
+            --out-dir /tmp/smoke --out-name postal2_runtime \
+            runtime/target/wasm32-unknown-unknown/release/postal2_runtime.wasm
+          cat > /tmp/smoke/index.html <<'HTML'
+          <!doctype html><html><body style="margin:0;background:#000">
+          <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
+          <script>
+          // Diagnosticos: erros de validacao do device aparecem no console
+          // (o wgpu nao chama `device.poll`, entao nao os reporta sozinho).
+          try {
+            const orig = GPUAdapter.prototype.requestDevice;
+            GPUAdapter.prototype.requestDevice = function (...args) {
+              return orig.apply(this, args).then((device) => {
+                device.addEventListener('uncapturederror', (event) => {
+                  console.error('WebGPU uncaptured: ' + event.error.message);
+                });
+                device.lost.then((info) => {
+                  globalThis.__LOST__ = globalThis.__LOST__ ?? [];
+                  globalThis.__LOST__.push(info.reason + ': ' + info.message);
+                });
+                return device;
+              });
+            };
+          } catch (e) {
+            console.error('patch requestDevice falhou: ' + e);
+          }
+          </script>
+          <script type="module">
+          try {
+            const glue = await import('./postal2_runtime.js');
+            await glue.default({ module_or_path: './postal2_runtime_bg.wasm' });
+            glue.postal2_start(true);
+          } catch (e) {
+            console.error('boot falhou: ' + e);
+          }
+          </script></body></html>
+          HTML
+          cat > /tmp/smoke/smoke.mjs <<'JS'
+          import { chromium } from 'playwright';
+
+          const base = 'http://127.0.0.1:8765/index.html';
+          const flags = [
+            '--enable-unsafe-webgpu',
+            '--enable-features=Vulkan,UseSkiaRenderer',
+            '--use-angle=vulkan',
+            '--use-vulkan=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--no-sandbox',
+          ];
+
+          const browser = await chromium.launch({ headless: true, args: flags });
+          const logs = [];
+          const read = (target, name) => target.evaluate((n) => globalThis[n] ?? null, name);
+
+          // Um frame "renderizado" precisa ter luz e variacao de cor: preto
+          // (ou cor solida) significa que nada foi desenhado.
+          const rendered = (r) =>
+            !!r.capture &&
+            r.capture.rendered === true &&
+            r.capture.meanLuma >= 3 &&
+            r.capture.distinctColors >= 6;
+
+          // Cada configuracao roda em uma pagina propria: renavegar uma pagina
+          // que ja tem device WebGPU ativo trava neste Chromium headless.
+          const run = async (open, { frames = 30, expectCapture = true } = {}) => {
+            let target = null;
+            try {
+              target = await open();
+            } catch (e) {
+              return { error: String(e), metrics: null, capture: null, lost: [] };
+            }
+            let metrics = null;
+            let capture = null;
+            for (let i = 0; i < 24; i++) {
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              capture = await read(target, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
+            }
+            let lost = [];
+            try {
+              lost = await target.evaluate(() => globalThis.__LOST__ ?? []);
+            } catch (e) {
+              lost = ['pagina travada'];
+            }
+            return { metrics, capture, lost };
+          };
+
+          const load = (query, opts = {}) => async () => {
+            const target = await browser.newPage({
+              viewport: opts.viewport ?? { width: 800, height: 600 },
+            });
+            target.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+            target.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+            globalThis.pages = globalThis.pages ?? [];
+            globalThis.pages.push(target);
+            await target.goto(`${base}?${query}`, {
+              waitUntil: 'domcontentloaded',
+              timeout: 20000,
+            });
+            return target;
+          };
+
+          const results = {};
+          results.default = await run(load('offscreen=1&debug'));
+
+          // Redimensionar a pagina existente exercita a recriacao dos targets
+          // (o observer do app chama `resize`).
+          {
+            const target = await load('offscreen=1')();
+            let metrics = null;
+            for (let i = 0; i < 20; i++) {
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              if (metrics && metrics.frames > 20) break;
+            }
+            await target.setViewportSize({ width: 1024, height: 640 });
+            for (let i = 0; i < 20; i++) {
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              if (metrics && metrics.width === 1024) break;
+            }
+            results.resized = {
+              metrics,
+              capture: await read(target, '__POSTAL2_CAPTURE__'),
+              lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
+            };
+          }
+
+          results.low = await run(load('offscreen=1&quality=low'));
+          results.supersampled = await run(load('offscreen=1&res=2&fov=110&msaa=4&bloom=1'));
+          // Caminho com swapchain: informativo (o device e derrubado ao
+          // apresentar no canvas em Chromium headless + SwiftShader).
+          results.com_canvas = await run(load('debug'), { expectCapture: false });
+
+          for (const p of globalThis.pages ?? []) {
+            await p.close().catch(() => {});
+          }
+
+          const summary = {};
+          for (const [k, r] of Object.entries(results)) {
+            summary[k] = {
+              error: r.error ?? null,
+              frames: r.metrics ? r.metrics.frames : null,
+              size: r.metrics ? `${r.metrics.width}x${r.metrics.height}` : null,
+              lit: r.capture ? r.capture.meanLuma : null,
+              colors: r.capture ? r.capture.distinctColors : null,
+              rendered: r.capture ? r.capture.rendered : null,
+              lost: r.lost,
+            };
+          }
+          const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 15);
+          console.log(JSON.stringify({ summary, issues }, null, 2));
+          await browser.close();
+
+          const failures = [];
+          for (const k of ['default', 'resized', 'low', 'supersampled']) {
+            if (!results[k].metrics || results[k].metrics.frames <= 10) failures.push(`${k}:loop`);
+            else if (!rendered(results[k])) failures.push(`${k}:pixels`);
+          }
+          // `com_canvas` e informativo: em Chromium headless + SwiftShader o
+          // device e derrubado ao apresentar no canvas (limite do ambiente).
+          if (failures.length) console.log('SMOKE_FAILURES=' + failures.join(','));
+          process.exit(failures.length ? 1 : 0);
+          JS
+          cd /tmp/smoke
+          npm init -y > /dev/null 2>&1
+          npm install playwright@latest > /tmp/npm.txt 2>&1
+          npx playwright install --with-deps chromium >> /tmp/npm.txt 2>&1
+          (python3 -m http.server 8765 > /dev/null 2>&1 &)
+          sleep 2
+          node smoke.mjs > /tmp/smoke.txt 2>&1
+          echo "SMOKE_EXIT=$?" >> /tmp/smoke.txt
+          cat /tmp/smoke.txt
+
+      - name: Publica resultado
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sed -i 's/\x1b\[[0-9;]*m//g' /tmp/host.txt /tmp/wasm.txt || true
+          {
+            echo 'PROBE RESULT'
+            echo ''
+            echo '```'
+            grep -E "^(error|warning)" /tmp/host.txt | head -60
+            tail -5 /tmp/host.txt
+            echo ''
+            echo '--- wasm ---'
+            grep -E "^(error|warning)" /tmp/wasm.txt | head -60
+            tail -5 /tmp/wasm.txt
+            echo '```'
+            echo ''
+            echo 'Testes que falharam:'
+            echo '```'
+            grep -E "^(test .*FAILED|---- .* stdout ----|thread .*panicked)" -A8 /tmp/host.txt | head -400
+            echo '```'
+            echo 'Warnings:'
+            echo '```'
+            grep -E "^warning" -A4 /tmp/host.txt | head -60
+            echo '```'
+            echo 'Smoke test (navegador):'
+            echo '```'
+            head -400 /tmp/smoke.txt 2>/dev/null || echo 'sem saida'
+            echo '```'
+            echo 'WGSL (naga):'
+            echo '```'
+            head -80 /tmp/wgsl.txt
+            echo '```'
+            echo 'Detalhes host:'
+            echo '```'
+            grep -E "^(error|  -->|error\[)" -A6 /tmp/host.txt | head -300
+            echo '```'
+            echo 'Detalhes wasm:'
+            echo '```'
+            grep -E "^(error|  -->|error\[)" -A6 /tmp/wasm.txt | head -500
+            echo '```'
+          } > /tmp/comment.md
+          gh pr comment 8 --body-file /tmp/comment.md

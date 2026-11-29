@@ -1,5 +1,6 @@
-//! Aplicacao da Fase 03: boot, gestos fullscreen/Pointer Lock, resize,
-//! pausa por visibilidade, gamepad, metricas e o loop de frames.
+//! Aplicacao (Fases 03-06): boot, gestos fullscreen/Pointer Lock, resize,
+//! pausa por visibilidade, entrada (mouse look + WASD), metricas e o loop
+//! de frames que alimenta o renderer WebGPU da Fase 06.
 //!
 //! Todo o estado vive em `Rc<RefCell<State>>` mantido vivo pelos proprios
 //! closures de evento (ciclo intencional: o runtime dura enquanto a pagina).
@@ -11,10 +12,13 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Event, EventTarget, HtmlCanvasElement, Window};
 
-use crate::gpu::{self, GpuContext};
-use crate::hud;
 use crate::metrics::{FrameMetrics, FrameReport};
-use crate::shapes;
+use crate::renderer::camera::Camera;
+use crate::renderer::canvas2d::{Canvas, TextAlign};
+use crate::renderer::gpu::{self, WgpuRenderer};
+use crate::renderer::input::{CameraController, InputState};
+use crate::renderer::options::RenderOptions;
+use crate::renderer::scene::Scene;
 use crate::sizing;
 
 type StateRc = Rc<RefCell<State>>;
@@ -71,10 +75,33 @@ async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, deb
     canvas.set_width(bw);
     canvas.set_height(bh);
 
-    match GpuContext::init(canvas.clone()).await {
-        Ok(context) => {
+    // Opcoes vem da query string (`?quality=low&fov=100&debug`); a
+    // persistencia em INI/localStorage entra na Phase 09.
+    let search = window
+        .location()
+        .search()
+        .unwrap_or_default();
+    let opts = RenderOptions::from_query(&search);
+    if debug {
+        web_sys::console::log_1(
+            &format!(
+                "[Postal2WASM] opcoes: res={} fov={} vsync={} quality={} msaa={} bloom={} capture={}",
+                opts.internal_resolution_scale,
+                opts.fov_deg,
+                opts.vsync,
+                opts.quality.name(),
+                opts.msaa_samples,
+                opts.bloom_enabled,
+                opts.capture_frame
+            )
+            .into(),
+        );
+    }
+
+    match WgpuRenderer::init(canvas.clone(), &opts).await {
+        Ok(renderer) => {
             let state = Rc::new(RefCell::new(State::new(
-                window, document, canvas, context, debug,
+                window, document, canvas, renderer, debug, opts,
             )));
             // A surface nasce 1x1 no init; ajusta para o tamanho real ja.
             state.borrow_mut().resize_to_fit();
@@ -96,21 +123,31 @@ struct State {
     window: Window,
     document: Document,
     canvas: HtmlCanvasElement,
-    gpu: GpuContext,
+    renderer: WgpuRenderer,
     debug: bool,
+    opts: RenderOptions,
 
     metrics: FrameMetrics,
     last_time_ms: Option<f64>,
-    angle: f32,
     paused: bool,
     frame_id: Option<i32>,
 
     pointer_lock_retries: u32,
     gamepad_was_pressed: bool,
 
-    hud_data: Vec<f32>,
-    hud_dirty: bool,
-    hud_screen: (f32, f32),
+    /// Camera UE2 (posicao + rotador) e controlador de entrada.
+    camera: Camera,
+    controller: CameraController,
+    input: InputState,
+    /// Cena de demonstracao da Fase 06 (BSP + malhas + particulas + HUD).
+    scene: Scene,
+    /// HUD base (sem as linhas de debug), clonado por frame.
+    hud_base: Canvas,
+    /// Estado do RNG deterministico das particulas.
+    rng: u32,
+    /// Tempo acumulado para animacao.
+    elapsed: f32,
+
     hud_fps: f32,
     hud_ms: f32,
 
@@ -132,25 +169,39 @@ impl State {
         window: Window,
         document: Document,
         canvas: HtmlCanvasElement,
-        gpu: GpuContext,
+        renderer: WgpuRenderer,
         debug: bool,
+        opts: RenderOptions,
     ) -> Self {
+        let scene = Scene::demo();
+        let hud_base = scene.canvas.clone();
+        // Camera no ponto de vista da demo, olhando para o centro da sala.
+        let spawn = crate::renderer::scene::demo_camera_position(0.0);
+        let dir = [-spawn[0], -spawn[1], -spawn[2] + 100.0];
+        let rotation = crate::vm::value::vector_to_rotator(dir[0], dir[1], dir[2]);
+        let mut camera = Camera::new(spawn, rotation);
+        camera.fov_deg = opts.fov_deg;
+
         Self {
             window,
             document,
             canvas,
-            gpu,
+            renderer,
             debug,
+            opts,
             metrics: FrameMetrics::new(1.0),
             last_time_ms: None,
-            angle: 0.0,
             paused: false,
             frame_id: None,
             pointer_lock_retries: 0,
             gamepad_was_pressed: false,
-            hud_data: Vec::new(),
-            hud_dirty: true,
-            hud_screen: (0.0, 0.0),
+            camera,
+            controller: CameraController::default(),
+            input: InputState::default(),
+            scene,
+            hud_base,
+            rng: 0x1234_5678,
+            elapsed: 0.0,
             hud_fps: 0.0,
             hud_ms: 0.0,
             listeners: Vec::new(),
@@ -193,9 +244,35 @@ impl State {
             self.pointer_lock_retries = 0;
             return;
         }
+        // Perdeu o lock: solta as teclas para o jogador nao "andar sozinho".
+        self.input.clear();
         if self.document.fullscreen_element().is_some() && !self.document.hidden() {
             self.request_pointer_lock();
         }
+    }
+
+    /// Tecla pressionada/solta (movimento da camera).
+    fn on_key(&mut self, code: &str, pressed: bool) {
+        if self.input.apply_key(code, pressed) {
+            return;
+        }
+        if pressed && code == "KeyR" {
+            // Recarrega a cena de demonstracao (util para depurar).
+            self.scene = Scene::demo();
+            self.hud_base = self.scene.canvas.clone();
+        }
+    }
+
+    /// Mouse look com o Pointer Lock ativo.
+    fn on_mouse_move(&mut self, movement_x: f64, movement_y: f64) {
+        if self.document.pointer_lock_element().is_none() {
+            return;
+        }
+        if !movement_x.is_finite() || !movement_y.is_finite() {
+            return;
+        }
+        self.controller
+            .mouse_look(&mut self.camera, movement_x as f32, movement_y as f32);
     }
 
     /// Pausa o loop (aba oculta): cancela o proximo `requestAnimationFrame`.
@@ -204,6 +281,7 @@ impl State {
             return;
         }
         self.paused = true;
+        self.input.clear();
         if let Some(id) = self.frame_id.take() {
             let _ = self.window.cancel_animation_frame(id);
         }
@@ -235,8 +313,41 @@ impl State {
         if self.canvas.height() != h {
             self.canvas.set_height(h);
         }
-        self.gpu.resize(w, h);
-        self.hud_dirty = true;
+        self.renderer.resize(w, h);
+    }
+
+    /// Atualiza o HUD do Canvas: linhas de debug (so com `?debug`) sobre o
+    /// HUD base da cena.
+    fn refresh_canvas(&mut self) {
+        self.scene.canvas = self.hud_base.clone();
+        if !self.debug {
+            return;
+        }
+        let pos = self.camera.position;
+        self.scene.canvas.draw_text(
+            12.0,
+            100.0,
+            &format!("FPS {:.0}", self.hud_fps),
+            1.0,
+            [0.4, 1.0, 0.4, 1.0],
+            TextAlign::Left,
+        );
+        self.scene.canvas.draw_text(
+            12.0,
+            120.0,
+            &format!("MS {:.2}", self.hud_ms),
+            1.0,
+            [0.4, 1.0, 0.4, 1.0],
+            TextAlign::Left,
+        );
+        self.scene.canvas.draw_text(
+            12.0,
+            140.0,
+            &format!("POS {:.0} {:.0} {:.0}", pos[0], pos[1], pos[2]),
+            1.0,
+            [0.7, 0.9, 1.0, 1.0],
+            TextAlign::Left,
+        );
     }
 
     fn on_frame(&mut self, now_ms: f64) {
@@ -245,12 +356,13 @@ impl State {
             _ => 0.0,
         };
         self.last_time_ms = Some(now_ms);
+        let dt_f = dt.min(0.1) as f32;
+        self.elapsed += dt_f;
 
         if dt > 0.0 {
             if let Some(report) = self.metrics.push(dt) {
                 self.hud_fps = report.fps;
                 self.hud_ms = report.frame_ms;
-                self.hud_dirty = true;
                 self.publish_metrics(&report);
                 if self.debug {
                     web_sys::console::log_1(
@@ -266,38 +378,37 @@ impl State {
 
         self.poll_gamepad_gesture();
 
-        self.angle += (dt * 0.9) as f32;
-        let triangle = shapes::rotated_triangle(&shapes::BASE_TRIANGLE, self.angle);
+        // Entrada: movimento + FOV das opcoes.
+        self.camera.fov_deg = self.opts.fov_deg;
+        self.controller
+            .update(&mut self.camera, &self.input, dt_f);
 
-        // HUD so com ?debug; sem isso nenhum vertice de overlay e gerado.
-        let hud = if self.debug {
-            let (w, h) = self.gpu.size();
-            let (w, h) = (w as f32, h as f32);
-            if self.hud_dirty || self.hud_screen != (w, h) {
-                self.hud_screen = (w, h);
-                hud::build_hud_vertices(self.hud_fps, self.hud_ms, w, h, &mut self.hud_data);
-                self.hud_dirty = false;
-            }
-            let count = (self.hud_data.len() / 6) as u32;
-            if count > 0 {
-                Some((self.hud_data.as_slice(), count))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        // Particulas: integra e re-bakeia billboards com os eixos da camera.
+        let right = self.camera.right();
+        let up = self.camera.up();
+        let mut rng_state = self.rng;
+        {
+            let mut rng = || {
+                rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (rng_state >> 8) as f32 / 16_777_216.0
+            };
+            self.scene
+                .update_particles(dt_f, &mut rng, right, up);
+        }
+        self.rng = rng_state;
 
-        let t = now_ms * 0.001;
-        let clear = wgpu::Color {
-            r: 0.04 + 0.015 * (t * 0.7).sin(),
-            g: 0.05 + 0.010 * (t * 0.9).sin(),
-            b: 0.085 + 0.020 * (t * 0.5).cos(),
-            a: 1.0,
-        };
+        self.refresh_canvas();
 
-        if let Err(e) = self.gpu.render(&triangle, hud, clear) {
+        if let Err(e) = self
+            .renderer
+            .render(&self.scene, &self.camera, self.elapsed)
+        {
             web_sys::console::log_1(&format!("[Postal2WASM] render: {e}").into());
+        }
+
+        // `?capture=1`: publica o resumo dos pixels do frame composto.
+        if let Some(stats) = self.renderer.poll_capture() {
+            self.publish_capture(&stats);
         }
     }
 
@@ -308,6 +419,45 @@ impl State {
             self.on_gesture();
         }
         self.gamepad_was_pressed = pressed;
+    }
+
+    /// Publica `globalThis.__POSTAL2_CAPTURE__` com o resumo do frame lido da
+    /// GPU (`?capture=1`). Os testes de fumaca usam isso para provar que o
+    /// renderer desenhou de verdade, e nao apenas que o loop roda.
+    fn publish_capture(&self, stats: &crate::renderer::capture::PixelStats) {
+        let obj = js_sys::Object::new();
+        let set = |key: &str, value: &JsValue| {
+            let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(key), value);
+        };
+        set("width", &JsValue::from(stats.width));
+        set("height", &JsValue::from(stats.height));
+        set("meanLuma", &JsValue::from(stats.mean_luma));
+        set("distinctColors", &JsValue::from(stats.distinct_colors));
+        set("litPercent", &JsValue::from(stats.lit_percent));
+        set("samples", &JsValue::from(stats.samples));
+        set(
+            "rendered",
+            &JsValue::from_bool(crate::renderer::capture::looks_rendered(stats)),
+        );
+        let _ = js_sys::Reflect::set(
+            &js_sys::global(),
+            &JsValue::from_str("__POSTAL2_CAPTURE__"),
+            &obj,
+        );
+        if self.debug {
+            web_sys::console::log_1(
+                &format!(
+                    "[Postal2WASM] captura: {}x{} luma={} cores={} acesos={}% renderizou={}",
+                    stats.width,
+                    stats.height,
+                    stats.mean_luma,
+                    stats.distinct_colors,
+                    stats.lit_percent,
+                    crate::renderer::capture::looks_rendered(stats),
+                )
+                .into(),
+            );
+        }
     }
 
     /// Publica `globalThis.__POSTAL2_METRICS__` (invisivel; util para debug
@@ -321,7 +471,7 @@ impl State {
         set("frameMs", &JsValue::from_f64(report.frame_ms as f64));
         set("maxFrameMs", &JsValue::from_f64(report.max_frame_ms as f64));
         set("frames", &JsValue::from(report.frames));
-        let (w, h) = self.gpu.size();
+        let (w, h) = self.renderer.size();
         set("width", &JsValue::from(w));
         set("height", &JsValue::from(h));
         set("dpr", &JsValue::from_f64(self.window.device_pixel_ratio()));
@@ -334,6 +484,21 @@ impl State {
             &JsValue::from_bool(self.document.pointer_lock_element().is_some()),
         );
         set("paused", &JsValue::from_bool(self.paused));
+        set("meshCount", &JsValue::from(self.scene.meshes.len() as u32));
+        // Estado da leitura de pixels (`?capture=1`): off/requested/pending/
+        // done/failed. O smoke test do CI usa isso para diagnosticar.
+        set(
+            "capture",
+            &JsValue::from_str(self.renderer.capture_state().name()),
+        );
+        set(
+            "camera",
+            &js_sys::Array::of3(
+                &JsValue::from_f64(self.camera.position[0] as f64),
+                &JsValue::from_f64(self.camera.position[1] as f64),
+                &JsValue::from_f64(self.camera.position[2] as f64),
+            ),
+        );
         let _ = js_sys::Reflect::set(
             &js_sys::global(),
             &JsValue::from_str("__POSTAL2_METRICS__"),
@@ -396,15 +561,59 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
         );
     }
 
-    // Gesto de fullscreen: qualquer tecla.
+    // Teclado: movimento da camera + gesto de fullscreen na primeira tecla.
     {
         let s = state.clone();
-        let cb = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
-            s.borrow_mut().on_gesture();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let pressed = event
+                .dyn_ref::<web_sys::KeyboardEvent>()
+                .map(|e| !e.repeat())
+                .unwrap_or(true);
+            let code = event
+                .dyn_ref::<web_sys::KeyboardEvent>()
+                .map(|e| e.code())
+                .unwrap_or_default();
+            let mut g = s.borrow_mut();
+            if pressed {
+                g.on_gesture();
+            }
+            g.on_key(&code, pressed);
         });
         on_event(
             window.unchecked_ref::<EventTarget>(),
             "keydown",
+            cb,
+            &mut st.listeners,
+        );
+    }
+    {
+        let s = state.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() {
+                let code = key.code();
+                s.borrow_mut().on_key(&code, false);
+            }
+        });
+        on_event(
+            window.unchecked_ref::<EventTarget>(),
+            "keyup",
+            cb,
+            &mut st.listeners,
+        );
+    }
+
+    // Mouse look (so com Pointer Lock ativo).
+    {
+        let s = state.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if let Some(mouse) = event.dyn_ref::<web_sys::MouseEvent>() {
+                let (dx, dy) = (mouse.movement_x() as f64, mouse.movement_y() as f64);
+                s.borrow_mut().on_mouse_move(dx, dy);
+            }
+        });
+        on_event(
+            window.unchecked_ref::<EventTarget>(),
+            "mousemove",
             cb,
             &mut st.listeners,
         );
@@ -485,7 +694,7 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
         );
     }
 
-    // Qualquer mudança de caixa do canvas (inclui fullscreen).
+    // Qualquer mudanca de caixa do canvas (inclui fullscreen).
     {
         let s = state.clone();
         let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |_: js_sys::Array| {
