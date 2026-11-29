@@ -847,10 +847,17 @@ impl WgpuRenderer {
             if let Some(buffer) = self.capture_buffer.as_ref() {
                 CAPTURE_MAP.store(MAP_IDLE, Ordering::SeqCst);
                 buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                    CAPTURE_MAP.store(
-                        if result.is_ok() { MAP_OK } else { MAP_ERR },
-                        Ordering::SeqCst,
-                    );
+                    match result {
+                        Ok(()) => CAPTURE_MAP.store(MAP_OK, Ordering::SeqCst),
+                        Err(e) => {
+                            // Sem captura de `self`: o callback precisa ser
+                            // `Send`, entao o erro e reportado aqui mesmo.
+                            web_sys::console::log_1(
+                                &format!("[Postal2WASM] captura: map_async: {e}").into(),
+                            );
+                            CAPTURE_MAP.store(MAP_ERR, Ordering::SeqCst);
+                        }
+                    }
                 });
                 self.capture_state = CaptureState::Pending;
                 self.capture_wait_frames = 0;
