@@ -168,6 +168,14 @@ jobs:
           const logs = [];
           const read = (target, name) => target.evaluate((n) => globalThis[n] ?? null, name);
 
+          // Um frame "renderizado" precisa ter luz e variacao de cor: preto
+          // (ou cor solida) significa que nada foi desenhado.
+          const rendered = (r) =>
+            !!r.capture &&
+            r.capture.rendered === true &&
+            r.capture.meanLuma >= 3 &&
+            r.capture.distinctColors >= 6;
+
           // Cada configuracao roda em uma pagina propria: renavegar uma pagina
           // que ja tem device WebGPU ativo trava neste Chromium headless.
           const run = async (open, { frames = 30, expectCapture = true } = {}) => {
