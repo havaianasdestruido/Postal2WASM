@@ -109,7 +109,7 @@ query string no boot:
 ?quality=low|medium|high|ultra
 ?fov=60..120
 ?res=0.5..2.0          (escala da resolução interna; >1 = supersampling)
-?msaa=1|2|4
+?msaa=1|4            (o WebGPU so garante 1 e 4 amostras; 2/8 caem para 1/4)
 ?bloom=0|1
 ?vsync=0|1
 ?lights=0..8
@@ -119,6 +119,47 @@ query string no boot:
 
 `RenderOptions::to_ini`/`from_ini` já cobrem a seção `[Renderer]` do
 `Postal2.ini`; a persistência em OPFS/`localStorage` é da Fase 09.
+
+### Leitura de pixels (`?capture=1` e `?offscreen=1`)
+
+Instrumentação usada pelo CI para provar que o renderer desenhou de verdade
+(e não só que o loop de frames roda):
+
+* `?capture=1` — a passada de composição vai para uma textura própria,
+  copiada para um buffer e resumida em `globalThis.__POSTAL2_CAPTURE__`
+  (`width`, `height`, `meanLuma`, `distinctColors`, `litPercent`,
+  `samples`, `rendered`). O estado da leitura aparece em
+  `__POSTAL2_METRICS__.capture` (`off`/`requested`/`pending`/`done`/`failed`).
+* `?offscreen=1` — além da captura, **não usa a swapchain**: composição e HUD
+  vão direto para a textura de captura. É o modo usado pelo smoke test, porque
+  em Chromium headless com SwiftShader `get_current_texture`+`present` derruba
+  o device (`destroyed: Device was destroyed.`) — limitação do ambiente, não
+  do renderer.
+
+A análise dos pixels é Rust puro (`renderer/capture.rs`, testada no host):
+luminância média com 4 bits por canal e passo de amostragem limitado a ~16k
+pixels. `capture::looks_rendered` é o critério "não está em preto".
+
+O workflow `.github/workflows/webgpu-smoke.yml` valida o WGSL com o naga e
+roda o jogo num Chromium headless em quatro configurações (padrão, com
+resize, `quality=low` e supersampling 2x), exigindo imagem não-preta em
+todas.
+
+## Notas de implementação que custaram bugs reais
+
+* **Depth é do pass, não só do pipeline.** A passada do mundo tem depth
+  buffer, então *todo* pipeline usado nela precisa declarar
+  `depth_stencil`; o pipeline do céu (que antes não declarava) invalidava o
+  command buffer inteiro — nenhum draw rodava e o canvas ficava preto.
+  `DepthMode::{None, Write, ReadOnly}` deixa a combinação explícita.
+* **Bind group com offset dinâmico precisa de `size`.** Sem
+  `BufferBinding::size` o range vai até o fim do buffer e qualquer offset
+  dinâmico > 0 sai dos limites.
+* **Uma textura não pode ser lida e escrita na mesma pass.** O bright pass do
+  bloom lia `bloom-a` enquanto escrevia nela, e os blurs ligavam o alvo no
+  slot secundário do bind group; ambos invalidavam o frame.
+* **A `wgpu::Instance` precisa viver tanto quanto o renderer** (no backend
+  web ela é dona do contexto do canvas).
 
 ## Limites desta fase
 
