@@ -56,7 +56,8 @@ pub struct RenderOptions {
     /// VSync (present mode do WebGPU).
     pub vsync: bool,
     pub quality: Quality,
-    /// Amostras MSAA (1, 2, 4, 8).
+    /// Amostras MSAA. O WebGPU garante apenas 1 e 4 amostras, entao outros
+    /// valores sao normalizados por [`RenderOptions::clamped`].
     pub msaa_samples: u32,
     pub bloom_enabled: bool,
     /// Luzes dinamicas maximas por frame (0 .. 8).
@@ -96,7 +97,7 @@ impl RenderOptions {
                 self.max_dynamic_lights = 2;
             }
             Quality::Medium => {
-                self.msaa_samples = 2;
+                self.msaa_samples = 1;
                 self.bloom_enabled = true;
                 self.internal_resolution_scale = 1.0;
                 self.max_dynamic_lights = 4;
@@ -108,7 +109,7 @@ impl RenderOptions {
                 self.max_dynamic_lights = 8;
             }
             Quality::Ultra => {
-                self.msaa_samples = 8;
+                self.msaa_samples = 4;
                 self.bloom_enabled = true;
                 self.internal_resolution_scale = 1.25;
                 self.max_dynamic_lights = 8;
@@ -123,13 +124,8 @@ impl RenderOptions {
             .internal_resolution_scale
             .clamp(0.5, 2.0);
         out.fov_deg = out.fov_deg.clamp(60.0, 120.0);
-        out.msaa_samples = match out.msaa_samples {
-            1 | 2 | 4 | 8 => out.msaa_samples,
-            n if n < 2 => 1,
-            n if n < 4 => 2,
-            n if n < 8 => 4,
-            _ => 8,
-        };
+        // O WebGPU garante apenas 1 e 4 amostras (2/8 podem nao existir).
+        out.msaa_samples = if out.msaa_samples >= 4 { 4 } else { 1 };
         out.max_dynamic_lights = out.max_dynamic_lights.min(8);
         out.particle_density = out.particle_density.clamp(0.25, 2.0);
         out
