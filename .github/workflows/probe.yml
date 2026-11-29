@@ -256,6 +256,23 @@ jobs:
             }
           });
 
+          // Diagnostico: um device criado e mantido em JS sobrevive?
+          results.keepAliveTest = await page.evaluate(async () => {
+            try {
+              const adapter = await navigator.gpu.requestAdapter();
+              const device = await adapter.requestDevice();
+              globalThis.__KEEP__ = { adapter, device };
+              let lost = null;
+              device.lost.then((info) => {
+                lost = info.reason + ': ' + info.message;
+              });
+              await new Promise((r) => setTimeout(r, 2500));
+              return { ok: lost === null, lost };
+            } catch (e) {
+              return { ok: false, error: String(e) };
+            }
+          });
+
           // Diagnostico: copia textura->buffer + mapAsync funciona?
           results.copyMapTest = await page.evaluate(async () => {
             try {
