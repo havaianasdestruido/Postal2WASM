@@ -723,9 +723,11 @@ impl WgpuRenderer {
 
         // --- Passes de bloom ---
         if self.opts.bloom_enabled {
-            // Bright: cena -> bloom A.
+            // Bright: cena -> bloom A. O segundo slot precisa apontar para uma
+            // textura que NAO seja o alvo (ler e escrever a mesma textura na
+            // mesma pass e erro de validacao).
             {
-                let bg = self.screen_bind_group(&scene_view, &bloom_a_view);
+                let bg = self.screen_bind_group(&scene_view, &bloom_b_view);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom-bright-pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -747,9 +749,9 @@ impl WgpuRenderer {
                 pass.set_bind_group(1, &bg, &[]);
                 pass.draw(0..3, 0..1);
             }
-            // Blur H: bloom A -> bloom B.
+            // Blur H: bloom A -> bloom B (o slot secundario repete a leitura).
             {
-                let bg = self.screen_bind_group(&bloom_a_view, &bloom_b_view);
+                let bg = self.screen_bind_group(&bloom_a_view, &bloom_a_view);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom-blur-h-pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -771,9 +773,9 @@ impl WgpuRenderer {
                 pass.set_bind_group(1, &bg, &[]);
                 pass.draw(0..3, 0..1);
             }
-            // Blur V: bloom B -> bloom A.
+            // Blur V: bloom B -> bloom A (idem).
             {
-                let bg = self.screen_bind_group(&bloom_b_view, &bloom_a_view);
+                let bg = self.screen_bind_group(&bloom_b_view, &bloom_b_view);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom-blur-v-pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
