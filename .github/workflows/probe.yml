@@ -142,6 +142,36 @@ jobs:
           const logs = [];
           page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
           page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+
+          const waitFrames = async (min) => {
+            let metrics = null;
+            for (let i = 0; i < 40; i++) {
+              await page.waitForTimeout(500);
+              metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
+              if (metrics && metrics.frames > min) break;
+            }
+            return metrics;
+          };
+          // Le pixels da canvas WebGPU via createImageBitmap.
+          const sample = async () => page.evaluate(async () => {
+            const canvas = document.getElementById('canvas');
+            const bmp = await createImageBitmap(canvas);
+            const off = new OffscreenCanvas(bmp.width, bmp.height);
+            const ctx = off.getContext('2d');
+            ctx.drawImage(bmp, 0, 0);
+            const { data } = ctx.getImageData(0, 0, bmp.width, bmp.height);
+            let sum = 0;
+            const colors = new Set();
+            for (let i = 0; i < data.length; i += 4 * 97) {
+              sum += data[i] + data[i + 1] + data[i + 2];
+              colors.add((data[i] >> 4) + ',' + (data[i + 1] >> 4) + ',' + (data[i + 2] >> 4));
+            }
+            const n = data.length / (4 * 97);
+            return { mean: sum / (3 * n), distinct: colors.size, w: bmp.width, h: bmp.height };
+          });
+
+          const results = {};
+          // 1) Padrao: MSAA 4x, bloom, resolucao interna 1.0.
           await page.goto('http://127.0.0.1:8765/index.html');
           const gpu = await page.evaluate(async () => {
             if (!navigator.gpu) return { gpu: false };
@@ -152,16 +182,36 @@ jobs:
               return { gpu: true, adapter: false, error: String(e) };
             }
           });
-          let metrics = null;
-          for (let i = 0; i < 40; i++) {
-            await page.waitForTimeout(500);
-            metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
-            if (metrics && metrics.frames > 30) break;
-          }
-          console.log(JSON.stringify({ gpu, metrics, logs: logs.slice(0, 40) }, null, 2));
+          results.default = { gpu, metrics: await waitFrames(30), pixels: await sample() };
+
+          // 2) Resize: a surface e os targets sao recriados.
+          await page.setViewportSize({ width: 1024, height: 640 });
+          await page.waitForTimeout(1500);
+          results.resized = { metrics: await waitFrames(60), pixels: await sample() };
+
+          // 3) Qualidade Low por query string: MSAA 1x, bloom off, res 0.75.
+          logs.length = 0;
+          await page.goto('http://127.0.0.1:8765/index.html?quality=low&debug');
+          results.low = { metrics: await waitFrames(30), pixels: await sample() };
+
+          // 4) Supersampling 2x + FOV 110.
+          await page.goto('http://127.0.0.1:8765/index.html?res=2&fov=110&msaa=2&bloom=0');
+          results.supersampled = { metrics: await waitFrames(30), pixels: await sample() };
+
+          const errors = logs.filter((l) => /pageerror|validation|WebGPU: |indisponivel|panic/i.test(l));
+          console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 20) }, null, 2));
           await browser.close();
-          const ok = !!gpu.gpu && !!gpu.adapter && !!metrics && metrics.frames > 10;
-          process.exit(ok ? 0 : 1);
+
+          const ok = (r) =>
+            r && r.metrics && r.metrics.frames > 10 && r.pixels && r.pixels.mean > 3 && r.pixels.distinct >= 6;
+          const allOk =
+            results.default.gpu.adapter &&
+            ok(results.default) &&
+            ok(results.resized) &&
+            ok(results.low) &&
+            ok(results.supersampled) &&
+            errors.length === 0;
+          process.exit(allOk ? 0 : 1);
           JS
           cd /tmp/smoke
           npm init -y > /dev/null 2>&1
