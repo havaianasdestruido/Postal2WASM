@@ -41,6 +41,8 @@ use super::textures::{font_atlas, DecodedTexture};
 static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
 /// Resultado do `mapAsync` de diagnostico feito no `init`.
 static MAP_PROBE: AtomicU8 = AtomicU8::new(MAP_IDLE);
+/// Resultado do `mapAsync` do buffer de captura antes de qualquer copia.
+static MAP_PROBE2: AtomicU8 = AtomicU8::new(MAP_IDLE);
 const MAP_IDLE: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_ERR: u8 = 2;
@@ -60,6 +62,8 @@ pub enum CaptureState {
     Off,
     /// Ligada: a proxima composicao vai para a textura de captura.
     Requested,
+    /// Diagnostico: mapeando o buffer recem-criado, antes de qualquer copia.
+    ProbePending,
     /// Copia enviada; esperando o `map_async` resolver.
     Pending,
     /// Resumo publicado.
@@ -73,6 +77,7 @@ impl CaptureState {
         match self {
             Self::Off => "off",
             Self::Requested => "requested",
+            Self::ProbePending => "probe",
             Self::Pending => "pending",
             Self::Done => "done",
             Self::Failed => "failed",
@@ -953,10 +958,20 @@ impl WgpuRenderer {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             });
+            // Diagnostico: o buffer recem-criado (sem copia nenhuma) mapeia?
+            MAP_PROBE2.store(MAP_IDLE, Ordering::SeqCst);
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
+                MAP_PROBE2.store(
+                    if result.is_ok() { MAP_OK } else { MAP_ERR },
+                    Ordering::SeqCst,
+                );
+            });
             self.capture_texture = Some(texture);
             self.capture_view = Some(view);
             self.capture_buffer = Some(buffer);
             self.capture_size = size;
+            self.capture_state = CaptureState::ProbePending;
+            return None;
         }
         self.capture_view.clone()
     }
@@ -1002,6 +1017,20 @@ impl WgpuRenderer {
     pub fn poll_capture(&mut self) -> Option<PixelStats> {
         if self.capture_state == CaptureState::Done {
             return self.capture_stats;
+        }
+        if self.capture_state == CaptureState::ProbePending {
+            match MAP_PROBE2.load(Ordering::SeqCst) {
+                MAP_OK => {
+                    if let Some(buffer) = self.capture_buffer.as_ref() {
+                        buffer.unmap();
+                    }
+                    // Probe ok: na proxima frame faz a copia de verdade.
+                    self.capture_state = CaptureState::Requested;
+                }
+                MAP_ERR => self.capture_state = CaptureState::Failed,
+                _ => {}
+            }
+            return None;
         }
         if self.capture_state != CaptureState::Pending {
             return None;
@@ -1065,10 +1094,22 @@ impl WgpuRenderer {
 
     /// Resultado do `mapAsync` de diagnostico: `"pending"`, `"ok"` ou `"error"`.
     pub fn map_probe(&self) -> &'static str {
-        match MAP_PROBE.load(Ordering::SeqCst) {
+        let name = |v: u8| match v {
             MAP_OK => "ok",
             MAP_ERR => "error",
             _ => "pending",
+        };
+        let init = name(MAP_PROBE.load(Ordering::SeqCst));
+        let capture = name(MAP_PROBE2.load(Ordering::SeqCst));
+        // Sem alocacao no caminho quente: uma das tres combinacoes.
+        match (init, capture) {
+            ("ok", "ok") => "ok/ok",
+            ("ok", "error") => "ok/error",
+            (a, "pending") => match a {
+                "ok" => "ok/pending",
+                _ => "pending/pending",
+            },
+            _ => "error/-",
         }
     }
 

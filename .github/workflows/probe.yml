@@ -139,7 +139,8 @@ jobs:
               promise.catch((e) =>
                 console.error(
                   'mapAsync rejeitado: ' + e + ' (offset=' + offset + ', size=' + size +
-                    ', bufferSize=' + this.size + ')',
+                    ', bufferSize=' + this.size + ', label=' + this.label +
+                    ', mapState=' + this.mapState + ')',
                 ),
               );
               return promise;
