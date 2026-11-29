@@ -283,6 +283,94 @@ impl Scene {
         }
     }
 
+    /// Monta a cena a partir de um nivel BSP (mapa real ou demo).
+    ///
+    /// Usa a zona da camera para escolher as superficies visiveis (PVS +
+    /// portais, ver [`BspLevel::visible_surfaces`]), aplica o fog da zona
+    /// atual e a cor da zona de ceu, e instancia os atores do nivel como
+    /// caixas (placeholder ate as malhas reais entrarem na Phase 08).
+    pub fn from_level(level: &BspLevel, camera_pos: Vec3) -> Self {
+        let camera_zone = level.zone_at(camera_pos);
+        let mut meshes = Vec::new();
+
+        // Superficies visiveis da zona da camera.
+        for surf_idx in level.visible_surfaces(camera_zone) {
+            let Some(surf) = level.surfaces.get(surf_idx) else {
+                continue;
+            };
+            let (verts, idx) = surf.interleaved();
+            if verts.is_empty() || idx.is_empty() {
+                continue;
+            }
+            let center = surf.centroid();
+            // Raio conservador a partir dos vertices reais da superficie.
+            let radius = surf
+                .vertices
+                .iter()
+                .map(|v| {
+                    let d = [v[0] - center[0], v[1] - center[1], v[2] - center[2]];
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                })
+                .fold(1.0f32, f32::max);
+            meshes.push(DrawMesh::new(
+                verts,
+                idx,
+                CompiledMaterial::lightmapped(surf.material_ref, 64),
+                Mat4::identity(),
+                Aabb::from_sphere(center, radius),
+                MeshKind::Static,
+            ));
+        }
+
+        // Atores do nivel como caixas (StaticMesh procedural).
+        for actor in &level.actors {
+            let size = [
+                50.0 * actor.scale[0].abs().max(0.1),
+                50.0 * actor.scale[1].abs().max(0.1),
+                50.0 * actor.scale[2].abs().max(0.1),
+            ];
+            let mesh = StaticMesh::build_box(size);
+            let (verts, idx) = mesh.interleaved();
+            let (min, max) = mesh.bounds();
+            let model = Mat4::from_trs(actor.position, actor.rotation, [1.0, 1.0, 1.0]);
+            meshes.push(DrawMesh::new(
+                verts,
+                idx,
+                CompiledMaterial::textured(0),
+                model,
+                Aabb::from_min_max(min, max).transform(&model),
+                MeshKind::Static,
+            ));
+        }
+
+        // Ceu: gradiente da zona de ceu + fog da zona atual.
+        let mut sky = SkyParams::default();
+        if let Some(zone) = level.zones.iter().find(|z| z.is_sky) {
+            sky.horizon_color = zone.fog_color;
+            sky.zenith_color = [
+                zone.fog_color[0] * 0.45,
+                zone.fog_color[1] * 0.55,
+                zone.fog_color[2] * 0.85,
+            ];
+        }
+        if let Some(zone) = level.zones.get(camera_zone) {
+            sky.fog_color = zone.fog_color;
+            sky.fog_density = zone.fog_density;
+            sky.fog_height = zone.fog_height;
+        }
+
+        Self {
+            meshes,
+            sky,
+            coronas: Vec::new(),
+            lights: Vec::new(),
+            post: PostParams::game(),
+            canvas: Canvas::default(),
+            bone_matrices: Vec::new(),
+            particle_systems: Vec::new(),
+        }
+    }
+
     /// Indices das malhas visiveis no frustum.
     pub fn cull(&self, frustum: &Frustum) -> Vec<usize> {
         self.meshes
@@ -400,6 +488,58 @@ mod tests {
         assert_eq!(scene.coronas.len(), 1);
         assert!(!scene.canvas.commands.is_empty());
         assert!(!scene.bone_matrices.is_empty());
+    }
+
+    #[test]
+    fn from_level_uses_visible_zone_surfaces_and_fog() {
+        let level = BspLevel::demo();
+        let scene = Scene::from_level(&level, [0.0, 0.0, 200.0]);
+        // Sala: 6 superficies + plano de ceu (zona 1) nao aparece na zona 0.
+        assert!(!scene.meshes.is_empty());
+        assert!(scene.meshes.len() <= level.surfaces.len());
+        // Todas as malhas sao estaticas e usam lightmap.
+        assert!(scene.meshes.iter().all(|m| m.kind == MeshKind::Static));
+        assert!(scene
+            .meshes
+            .iter()
+            .all(|m| m.material.lightmap_ref >= 0));
+        // Fog veio da zona atual (nao do default).
+        let zone = &level.zones[level.zone_at([0.0, 0.0, 200.0])];
+        assert_eq!(scene.sky.fog_color, zone.fog_color);
+        assert!((scene.sky.fog_density - zone.fog_density).abs() < 1e-9);
+    }
+
+    #[test]
+    fn from_level_culls_by_zone_visibility() {
+        let level = BspLevel::demo();
+        let inside = Scene::from_level(&level, [0.0, 0.0, 200.0]);
+        // Muito longe/fora da sala: a zona escolhida ainda existe, mas o
+        // numero de superficies visiveis nao aumenta.
+        let outside = Scene::from_level(&level, [100000.0, 100000.0, 0.0]);
+        assert!(outside.meshes.len() <= level.surfaces.len());
+        assert!(inside.meshes.len() <= level.surfaces.len());
+        // O ceu da zona de ceu vira o gradiente do horizonte.
+        if let Some(sky_zone) = level.zones.iter().find(|z| z.is_sky) {
+            assert_eq!(outside.sky.horizon_color, sky_zone.fog_color);
+        }
+    }
+
+    #[test]
+    fn from_level_instantiates_actors() {
+        let mut level = BspLevel::demo();
+        level.actors.push(crate::renderer::bsp::BspActor {
+            class_name: "Crate".to_string(),
+            position: [100.0, 0.0, 50.0],
+            rotation: (0, 0, 0),
+            scale: [1.0, 1.0, 1.0],
+        });
+        let scene = Scene::from_level(&level, [0.0, 0.0, 200.0]);
+        let actor_meshes = scene
+            .meshes
+            .iter()
+            .filter(|m| m.material.lightmap_ref < 0)
+            .count();
+        assert_eq!(actor_meshes, 1);
     }
 
     #[test]

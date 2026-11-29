@@ -30,6 +30,7 @@ pub mod options;
 pub mod particles;
 pub mod post;
 pub mod scene;
+pub mod shaders;
 pub mod sky;
 pub mod terrain;
 pub mod textures;
