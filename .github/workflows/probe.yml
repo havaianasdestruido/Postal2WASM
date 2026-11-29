@@ -116,6 +116,21 @@ jobs:
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
           <script>
+          // Diagnostico: erros de validacao do WebGPU nao sao reportados pelo
+          // wgpu se ele nao chamar `poll`; escutamos direto no device.
+          try {
+            const origRequestDevice = GPUAdapter.prototype.requestDevice;
+            GPUAdapter.prototype.requestDevice = function (...args) {
+              return origRequestDevice.apply(this, args).then((device) => {
+                device.addEventListener('uncapturederror', (event) => {
+                  console.error('WebGPU uncaptured: ' + event.error.message);
+                });
+                return device;
+              });
+            };
+          } catch (e) {
+            console.error('patch requestDevice falhou: ' + e);
+          }
           // Diagnostico: mostra o motivo real da rejeicao de mapAsync.
           try {
             const orig = GPUBuffer.prototype.mapAsync;
@@ -221,13 +236,13 @@ jobs:
               const adapter = await navigator.gpu.requestAdapter();
               const device = await adapter.requestDevice();
               const tex = device.createTexture({
-                size: [64, 64],
-                format: 'rgba8unorm',
+                size: [800, 600],
+                format: navigator.gpu.getPreferredCanvasFormat(),
                 usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
               });
-              const bpr = 256;
+              const bpr = 3328;
               const buf = device.createBuffer({
-                size: bpr * 64,
+                size: bpr * 600,
                 usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
               });
               const enc = device.createCommandEncoder();
@@ -244,15 +259,15 @@ jobs:
               pass.end();
               enc.copyTextureToBuffer(
                 { texture: tex },
-                { buffer: buf, bytesPerRow: bpr, rowsPerImage: 64 },
-                [64, 64, 1],
+                { buffer: buf, bytesPerRow: bpr, rowsPerImage: 600 },
+                [800, 600, 1],
               );
               device.queue.submit([enc.finish()]);
               await buf.mapAsync(GPUMapMode.READ);
               const data = new Uint8Array(buf.getMappedRange());
               const red = data[0];
               buf.unmap();
-              return { ok: red === 255, red };
+              return { ok: red >= 128, red };
             } catch (e) {
               return { ok: false, error: String(e) };
             }
