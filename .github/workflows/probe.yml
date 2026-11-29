@@ -156,7 +156,11 @@ jobs:
               if (capture) stats = await global('__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!capture || stats)) break;
             }
-            return { metrics, capture: stats };
+            return {
+              metrics,
+              capture: stats,
+              captureState: metrics ? metrics.capture : null,
+            };
           };
 
           const ok = (r) =>

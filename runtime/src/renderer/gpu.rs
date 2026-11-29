@@ -44,9 +44,36 @@ static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
 /// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
 /// (256 e o valor garantido) e o bloco de material usa 128 bytes.
 const UNIFORM_STRIDE: u64 = 256;
-/// Tentativas de captura antes de desistir (evita loop infinito se a leitura
-/// de pixels falhar).
-const MAX_CAPTURE_ATTEMPTS: u32 = 4;
+/// Frames que a leitura GPU->CPU pode levar antes de desistir (evita ficar
+/// esperando para sempre se o `map_async` nunca resolver).
+const MAX_CAPTURE_WAIT_FRAMES: u32 = 300;
+
+/// Estado da leitura do frame composto (`?capture=1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureState {
+    /// Captura desligada (padrao).
+    Off,
+    /// Ligada: a proxima composicao vai para a textura de captura.
+    Requested,
+    /// Copia enviada; esperando o `map_async` resolver.
+    Pending,
+    /// Resumo publicado.
+    Done,
+    /// Desistiu (leitura falhou ou demorou demais).
+    Failed,
+}
+
+impl CaptureState {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Requested => "requested",
+            Self::Pending => "pending",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+}
 /// Slots por frame: 1 (ceu) + malhas visiveis. 32 * 256 B = 8 KB, dentro do
 /// limite de `max_uniform_buffer_binding_size` do WebGPU (16 KB).
 const MAX_DRAW_SLOTS: usize = 32;
@@ -133,7 +160,8 @@ pub struct WgpuRenderer {
     capture_view: Option<wgpu::TextureView>,
     capture_buffer: Option<wgpu::Buffer>,
     capture_size: (u32, u32),
-    capture_attempts: u32,
+    capture_state: CaptureState,
+    capture_wait_frames: u32,
     capture_stats: Option<PixelStats>,
 }
 
@@ -488,7 +516,12 @@ impl WgpuRenderer {
             capture_view: None,
             capture_buffer: None,
             capture_size: (0, 0),
-            capture_attempts: 0,
+            capture_state: if opts.capture_frame {
+                CaptureState::Requested
+            } else {
+                CaptureState::Off
+            },
+            capture_wait_frames: 0,
             capture_stats: None,
         })
     }
@@ -815,6 +848,8 @@ impl WgpuRenderer {
                         CAPTURE_READY.store(true, Ordering::SeqCst);
                     }
                 });
+                self.capture_state = CaptureState::Pending;
+                self.capture_wait_frames = 0;
             }
         }
         Ok(())
@@ -826,10 +861,9 @@ impl WgpuRenderer {
     /// Devolve `None` quando a captura esta desligada, ja foi concluida ou
     /// esgotou as tentativas.
     fn prepare_capture(&mut self) -> Option<wgpu::TextureView> {
-        if !self.opts.capture_frame || self.capture_stats.is_some() {
-            return None;
-        }
-        if self.capture_attempts >= MAX_CAPTURE_ATTEMPTS {
+        // Single flight: so um frame em captura por vez (dois `map_async`
+        // simultaneos no mesmo buffer seriam erro de validacao).
+        if self.capture_state != CaptureState::Requested {
             return None;
         }
         let size = (self.config.width.max(1), self.config.height.max(1));
@@ -865,7 +899,6 @@ impl WgpuRenderer {
             self.capture_buffer = Some(buffer);
             self.capture_size = size;
         }
-        self.capture_attempts += 1;
         self.capture_view.clone()
     }
 
@@ -908,10 +941,17 @@ impl WgpuRenderer {
     /// O chamador (loop do jogo) publica o resultado em
     /// `globalThis.__POSTAL2_CAPTURE__`.
     pub fn poll_capture(&mut self) -> Option<PixelStats> {
-        if self.capture_stats.is_some() {
+        if self.capture_state == CaptureState::Done {
             return self.capture_stats;
         }
+        if self.capture_state != CaptureState::Pending {
+            return None;
+        }
         if !CAPTURE_READY.swap(false, Ordering::SeqCst) {
+            self.capture_wait_frames += 1;
+            if self.capture_wait_frames > MAX_CAPTURE_WAIT_FRAMES {
+                self.capture_state = CaptureState::Failed;
+            }
             return None;
         }
         let (Some(buffer), (width, height)) = (self.capture_buffer.as_ref(), self.capture_size)
@@ -920,6 +960,7 @@ impl WgpuRenderer {
         };
         let slice = buffer.slice(..);
         let Ok(data) = slice.get_mapped_range() else {
+            self.capture_state = CaptureState::Failed;
             return None;
         };
         let swapped = matches!(
@@ -930,7 +971,17 @@ impl WgpuRenderer {
         drop(data);
         buffer.unmap();
         self.capture_stats = stats;
+        self.capture_state = if stats.is_some() {
+            CaptureState::Done
+        } else {
+            CaptureState::Failed
+        };
         stats
+    }
+
+    /// Estado atual da leitura do frame composto (para o smoke test).
+    pub fn capture_state(&self) -> CaptureState {
+        self.capture_state
     }
 
     /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.

@@ -85,13 +85,14 @@ async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, deb
     if debug {
         web_sys::console::log_1(
             &format!(
-                "[Postal2WASM] opcoes: res={} fov={} vsync={} quality={} msaa={} bloom={}",
+                "[Postal2WASM] opcoes: res={} fov={} vsync={} quality={} msaa={} bloom={} capture={}",
                 opts.internal_resolution_scale,
                 opts.fov_deg,
                 opts.vsync,
                 opts.quality.name(),
                 opts.msaa_samples,
-                opts.bloom_enabled
+                opts.bloom_enabled,
+                opts.capture_frame
             )
             .into(),
         );
@@ -484,6 +485,12 @@ impl State {
         );
         set("paused", &JsValue::from_bool(self.paused));
         set("meshCount", &JsValue::from(self.scene.meshes.len() as u32));
+        // Estado da leitura de pixels (`?capture=1`): off/requested/pending/
+        // done/failed. O smoke test do CI usa isso para diagnosticar.
+        set(
+            "capture",
+            &JsValue::from_str(self.renderer.capture_state().name()),
+        );
         set(
             "camera",
             &js_sys::Array::of3(
