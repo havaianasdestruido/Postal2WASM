@@ -43,7 +43,7 @@ jobs:
           mkdir -p /tmp/wgsl
           python3 - <<'EOF'
           import re, pathlib
-          src = pathlib.Path("runtime/src/renderer/gpu.rs").read_text()
+          src = pathlib.Path("runtime/src/renderer/shaders.rs").read_text()
           for name in ("WORLD_SHADER", "SCREEN_SHADER", "CANVAS_SHADER"):
               m = re.search(name + r': &str = r#"(.*?)"#;', src, re.S)
               assert m, name

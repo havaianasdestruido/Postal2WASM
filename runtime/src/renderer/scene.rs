@@ -493,34 +493,46 @@ mod tests {
     #[test]
     fn from_level_uses_visible_zone_surfaces_and_fog() {
         let level = BspLevel::demo();
-        let scene = Scene::from_level(&level, [0.0, 0.0, 200.0]);
-        // Sala: 6 superficies + plano de ceu (zona 1) nao aparece na zona 0.
-        assert!(!scene.meshes.is_empty());
-        assert!(scene.meshes.len() <= level.surfaces.len());
-        // Todas as malhas sao estaticas e usam lightmap.
-        assert!(scene.meshes.iter().all(|m| m.kind == MeshKind::Static));
-        assert!(scene
+        let spawn = [0.0, 0.0, 200.0];
+        let scene = Scene::from_level(&level, spawn);
+        // Uma malha por superficie visivel da zona da camera (PVS) + uma
+        // caixa por ator do nivel.
+        let visible = level.visible_surfaces(level.zone_at(spawn)).len();
+        assert!(visible > 0);
+        let lit = scene
             .meshes
             .iter()
-            .all(|m| m.material.lightmap_ref >= 0));
+            .filter(|m| m.material.lightmap_ref >= 0)
+            .count();
+        assert_eq!(lit, visible);
+        assert_eq!(scene.meshes.len(), visible + level.actors.len());
+        // Todas as malhas sao estaticas.
+        assert!(scene.meshes.iter().all(|m| m.kind == MeshKind::Static));
         // Fog veio da zona atual (nao do default).
-        let zone = &level.zones[level.zone_at([0.0, 0.0, 200.0])];
+        let zone = &level.zones[level.zone_at(spawn)];
         assert_eq!(scene.sky.fog_color, zone.fog_color);
         assert!((scene.sky.fog_density - zone.fog_density).abs() < 1e-9);
+        assert!((scene.sky.fog_height - zone.fog_height).abs() < 1e-9);
     }
 
     #[test]
     fn from_level_culls_by_zone_visibility() {
         let level = BspLevel::demo();
         let inside = Scene::from_level(&level, [0.0, 0.0, 200.0]);
-        // Muito longe/fora da sala: a zona escolhida ainda existe, mas o
-        // numero de superficies visiveis nao aumenta.
+        // Muito longe/fora da sala: nao inventa geometria nova.
         let outside = Scene::from_level(&level, [100000.0, 100000.0, 0.0]);
-        assert!(outside.meshes.len() <= level.surfaces.len());
-        assert!(inside.meshes.len() <= level.surfaces.len());
+        let lit = |s: &Scene| {
+            s.meshes
+                .iter()
+                .filter(|m| m.material.lightmap_ref >= 0)
+                .count()
+        };
+        assert!(lit(&inside) <= level.surfaces.len());
+        assert!(lit(&outside) <= level.surfaces.len());
         // O ceu da zona de ceu vira o gradiente do horizonte.
         if let Some(sky_zone) = level.zones.iter().find(|z| z.is_sky) {
             assert_eq!(outside.sky.horizon_color, sky_zone.fog_color);
+            assert_eq!(inside.sky.horizon_color, sky_zone.fog_color);
         }
     }
 
@@ -534,12 +546,14 @@ mod tests {
             scale: [1.0, 1.0, 1.0],
         });
         let scene = Scene::from_level(&level, [0.0, 0.0, 200.0]);
+        // Atores sao caixas sem lightmap (material texturizado).
         let actor_meshes = scene
             .meshes
             .iter()
             .filter(|m| m.material.lightmap_ref < 0)
             .count();
-        assert_eq!(actor_meshes, 1);
+        assert_eq!(actor_meshes, level.actors.len());
+        assert!(actor_meshes >= 1);
     }
 
     #[test]
