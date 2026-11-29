@@ -43,6 +43,11 @@ static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
 static MAP_PROBE: AtomicU8 = AtomicU8::new(MAP_IDLE);
 /// Resultado do `mapAsync` do buffer de captura antes de qualquer copia.
 static MAP_PROBE2: AtomicU8 = AtomicU8::new(MAP_IDLE);
+/// Resultado do `mapAsync` de um buffer de 2 MB criado no `init` (mesmo
+/// tamanho de uma captura).
+static MAP_PROBE3: AtomicU8 = AtomicU8::new(MAP_IDLE);
+/// Resultado do `mapAsync` de um buffer pequeno criado no meio do loop.
+static MAP_PROBE4: AtomicU8 = AtomicU8::new(MAP_IDLE);
 const MAP_IDLE: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_ERR: u8 = 2;
@@ -114,6 +119,12 @@ pub struct WgpuRenderer {
     /// Resultado do `mapAsync` de um buffer pequeno criado no `init`
     /// (diagnostico do smoke test).
     map_probe: Option<wgpu::Buffer>,
+    /// Buffer de 2 MB mapeado no `init` (diagnostico).
+    map_probe_big: Option<wgpu::Buffer>,
+    /// Buffer pequeno mapeado no meio do loop (diagnostico).
+    map_probe_late: Option<wgpu::Buffer>,
+    /// Frames processados (agenda os diagnosticos).
+    frames_seen: u32,
     /// O adapter tambem precisa viver: se for liberado, o Chromium derruba a
     /// referencia de instancia do Dawn e qualquer `mapAsync` posterior aborta
     /// com `AbortError` (mesmo efeito de descartar a instancia).
@@ -513,11 +524,28 @@ impl WgpuRenderer {
                 );
             });
 
+        // Diagnostico 3: buffer grande (2 MB) mapeado ainda dentro do `init`.
+        let big_probe = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("map-probe-big"),
+            size: 2 * 1024 * 1024,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        big_probe.slice(..).map_async(wgpu::MapMode::Read, |result| {
+            MAP_PROBE3.store(
+                if result.is_ok() { MAP_OK } else { MAP_ERR },
+                Ordering::SeqCst,
+            );
+        });
+
         Ok(Self {
             js_gpu,
             adapter,
             instance,
             map_probe: Some(map_probe_buffer),
+            map_probe_big: Some(big_probe),
+            map_probe_late: None,
+            frames_seen: 0,
             device,
             queue,
             surface,
@@ -601,6 +629,26 @@ impl WgpuRenderer {
 
     /// Renderiza um frame da cena.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time_s: f32) -> Result<(), String> {
+        // Diagnostico 4: um buffer pequeno mapeado no meio do loop confirma se
+        // a leitura continua funcionando depois do `init`.
+        self.frames_seen = self.frames_seen.saturating_add(1);
+        if self.frames_seen == 60 && self.map_probe_late.is_none() {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("map-probe-late"),
+                size: 256,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buffer, 0, &[7u8; 256]);
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
+                MAP_PROBE4.store(
+                    if result.is_ok() { MAP_OK } else { MAP_ERR },
+                    Ordering::SeqCst,
+                );
+            });
+            self.map_probe_late = Some(buffer);
+        }
+
         let (screen_w, screen_h) = self.size();
         self.ensure_targets(screen_w, screen_h);
         let (internal_w, internal_h) = self.opts.internal_size(screen_w, screen_h);
@@ -1085,6 +1133,30 @@ impl WgpuRenderer {
             CaptureState::Failed
         };
         stats
+    }
+
+    /// Estado atual da leitura do frame composto (para o smoke test).
+    pub fn capture_state(&self) -> CaptureState {
+        self.capture_state
+    }
+
+    /// Resultado dos `mapAsync` de diagnostico, no formato
+    /// `init:ok big:error late:pending cap:error`.
+    pub fn map_probe(&self) -> String {
+        fn name(v: u8) -> &'static str {
+            match v {
+                MAP_OK => "ok",
+                MAP_ERR => "error",
+                _ => "pending",
+            }
+        }
+        format!(
+            "init:{} big:{} late:{} cap:{}",
+            name(MAP_PROBE.load(Ordering::SeqCst)),
+            name(MAP_PROBE3.load(Ordering::SeqCst)),
+            name(MAP_PROBE4.load(Ordering::SeqCst)),
+            name(MAP_PROBE2.load(Ordering::SeqCst)),
+        )
     }
 
     /// Estado atual da leitura do frame composto (para o smoke test).
