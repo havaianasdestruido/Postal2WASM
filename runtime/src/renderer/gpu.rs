@@ -100,6 +100,11 @@ struct GpuMesh {
 /// Renderer WebGPU da Fase 06.
 #[allow(dead_code)]
 pub struct WgpuRenderer {
+    /// A instancia PRECISA viver enquanto o renderer existir: no backend WebGPU
+    /// da web, descartar a instancia invalida o "external instance reference" e
+    /// qualquer `mapAsync` posterior (leitura de pixels) e abortado com
+    /// `AbortError: A valid external Instance reference no longer exists`.
+    instance: wgpu::Instance,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
@@ -465,6 +470,7 @@ impl WgpuRenderer {
         });
 
         Ok(Self {
+            instance,
             device,
             queue,
             surface,
