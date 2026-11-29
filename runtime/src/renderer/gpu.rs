@@ -1055,12 +1055,15 @@ impl WgpuRenderer {
         }
         self.target_size = (internal_w, internal_h);
         let samples = self.msaa_samples.max(1);
+        // A cena e SEMPRE single-sample: ela e o `resolve_target` do MSAA e a
+        // fonte amostrada pelo composite (um resolve target com 4 amostras e
+        // erro de validacao).
         let (scene_texture, scene_view) = make_target(
             &self.device,
             internal_w,
             internal_h,
             wgpu::TextureFormat::Rgba16Float,
-            samples,
+            1,
             "scene-target",
         );
         self.scene_texture = Some(scene_texture);

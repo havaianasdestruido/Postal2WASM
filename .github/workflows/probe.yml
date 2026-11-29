@@ -253,7 +253,7 @@ jobs:
           results.supersampled = { metrics: await waitFrames(30), pixels: await sample() };
 
           const errors = logs.filter((l) => /pageerror|validation|WebGPU: |indisponivel|panic/i.test(l));
-          console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 20) }, null, 2));
+          console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 60) }, null, 2));
           await browser.close();
 
           const ok = (r) =>

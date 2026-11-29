@@ -414,7 +414,8 @@ mod tests {
         assert!((opts.internal_resolution_scale - 0.75).abs() < 1e-6);
         opts.quality = Quality::Ultra;
         opts.apply_quality();
-        assert_eq!(opts.msaa_samples, 8);
+        // 4 e o maximo garantido pelo WebGPU.
+        assert_eq!(opts.msaa_samples, 4);
         assert!((opts.internal_resolution_scale - 1.25).abs() < 1e-6);
     }
 
@@ -431,7 +432,8 @@ mod tests {
         let c = opts.clamped();
         assert_eq!(c.internal_resolution_scale, 2.0);
         assert_eq!(c.fov_deg, 120.0);
-        assert_eq!(c.msaa_samples, 2);
+        // 3 amostras nao existem no WebGPU: cai para 1.
+        assert_eq!(c.msaa_samples, 1);
         assert_eq!(c.max_dynamic_lights, 8);
         assert_eq!(c.particle_density, 0.25);
     }
