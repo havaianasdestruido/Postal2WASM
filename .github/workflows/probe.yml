@@ -120,15 +120,21 @@ jobs:
           // wgpu se ele nao chamar `poll`; escutamos direto no device.
           try {
             const origRequestDevice = GPUAdapter.prototype.requestDevice;
+            let deviceSerial = 0;
             GPUAdapter.prototype.requestDevice = function (...args) {
               return origRequestDevice.apply(this, args).then((device) => {
+                device.__postal2Serial = ++deviceSerial;
+                console.log(
+                  'device #' + device.__postal2Serial + ' criado @' +
+                    Math.round(performance.now()) + 'ms',
+                );
                 device.addEventListener('uncapturederror', (event) => {
                   console.error('WebGPU uncaptured: ' + event.error.message);
                 });
                 device.lost.then((info) => {
                   console.error(
-                    'device perdido @' + Math.round(performance.now()) + 'ms: ' +
-                      info.reason + ' ' + info.message,
+                    'device #' + device.__postal2Serial + ' perdido @' +
+                      Math.round(performance.now()) + 'ms: ' + info.reason + ' ' + info.message,
                   );
                 });
                 return device;
