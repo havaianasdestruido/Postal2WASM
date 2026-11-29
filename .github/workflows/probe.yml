@@ -131,7 +131,9 @@ jobs:
                 device.addEventListener('uncapturederror', (event) => {
                   console.error('WebGPU uncaptured: ' + event.error.message);
                 });
+                globalThis.__LOST__ = globalThis.__LOST__ ?? [];
                 device.lost.then((info) => {
+                  globalThis.__LOST__.push(info.reason + ': ' + info.message);
                   console.error(
                     'device #' + device.__postal2Serial + ' perdido @' +
                       Math.round(performance.now()) + 'ms: ' + info.reason + ' ' + info.message,
@@ -214,11 +216,13 @@ jobs:
               if (capture) stats = await global('__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!capture || stats)) break;
             }
+            const lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
             return {
               metrics,
               capture: stats,
               captureState: metrics ? metrics.capture : null,
               mapProbe: metrics ? metrics.mapProbe : null,
+              lostDevices: lost,
             };
           };
 
@@ -316,6 +320,8 @@ jobs:
             }
           });
 
+          // 1b) Controle: mesma cena SEM captura (o device sobrevive?).
+          results.sem_captura = await run({ url: `${base}?debug`, capture: false });
           // 2) Viewport diferente: superficie e targets recriados.
           await page.setViewportSize({ width: 1024, height: 640 });
           results.resized = await run({ url: `${base}?capture=1` });
