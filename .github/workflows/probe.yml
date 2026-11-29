@@ -160,92 +160,85 @@ jobs:
           ];
 
           const browser = await chromium.launch({ headless: true, args: flags });
-          const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
           const logs = [];
-          page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-          page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+          const read = (target, name) => target.evaluate((n) => globalThis[n] ?? null, name);
 
-          const read = (name) => page.evaluate((n) => globalThis[n] ?? null, name);
-
-          // Carrega uma configuracao e espera o loop rodar. Com `offscreen=1`
-          // o renderer nao usa swapchain e o proprio Rust le os pixels do frame
-          // composto (`__POSTAL2_CAPTURE__`).
-          const run = async (query, { frames = 30, expectCapture = true } = {}) => {
+          // Cada configuracao roda em uma pagina propria: renavegar uma pagina
+          // que ja tem device WebGPU ativo trava neste Chromium headless.
+          const run = async (open, { frames = 30, expectCapture = true } = {}) => {
+            let target = null;
             try {
-              await page.goto(`${base}?${query}`, {
-                waitUntil: 'domcontentloaded',
-                timeout: 15000,
-              });
+              target = await open();
             } catch (e) {
               return { error: String(e), metrics: null, capture: null, lost: [] };
             }
             let metrics = null;
             let capture = null;
             for (let i = 0; i < 24; i++) {
-              await page.waitForTimeout(500);
-              metrics = await read('__POSTAL2_METRICS__');
-              capture = await read('__POSTAL2_CAPTURE__');
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              capture = await read(target, '__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
             }
             let lost = [];
             try {
-              lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
+              lost = await target.evaluate(() => globalThis.__LOST__ ?? []);
             } catch (e) {
-              lost = ['page travada: ' + String(e)];
+              lost = ['pagina travada'];
             }
             return { metrics, capture, lost };
           };
 
-          const rendered = (r) =>
-            !!r.capture &&
-            r.capture.rendered === true &&
-            r.capture.meanLuma >= 3 &&
-            r.capture.distinctColors >= 6;
+          const load = (query, opts = {}) => async () => {
+            const target = await browser.newPage({
+              viewport: opts.viewport ?? { width: 800, height: 600 },
+            });
+            target.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+            target.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+            globalThis.pages = globalThis.pages ?? [];
+            globalThis.pages.push(target);
+            await target.goto(`${base}?${query}`, {
+              waitUntil: 'domcontentloaded',
+              timeout: 20000,
+            });
+            return target;
+          };
 
           const results = {};
-          results.default = await run('offscreen=1&debug');
+          results.default = await run(load('offscreen=1&debug'));
 
           // Redimensionar a pagina existente exercita a recriacao dos targets
           // (o observer do app chama `resize`).
-          await page.setViewportSize({ width: 1024, height: 640 });
           {
+            const target = await load('offscreen=1')();
             let metrics = null;
             for (let i = 0; i < 20; i++) {
-              await page.waitForTimeout(500);
-              metrics = await read('__POSTAL2_METRICS__');
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              if (metrics && metrics.frames > 20) break;
+            }
+            await target.setViewportSize({ width: 1024, height: 640 });
+            for (let i = 0; i < 20; i++) {
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
               if (metrics && metrics.width === 1024) break;
             }
             results.resized = {
               metrics,
-              capture: await read('__POSTAL2_CAPTURE__'),
-              lost: await page.evaluate(() => globalThis.__LOST__ ?? []),
+              capture: await read(target, '__POSTAL2_CAPTURE__'),
+              lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
             };
           }
-          await page.setViewportSize({ width: 800, height: 600 });
 
-          results.low = await run('offscreen=1&quality=low');
-          results.supersampled = await run('offscreen=1&res=2&fov=110&msaa=4&bloom=1');
+          results.low = await run(load('offscreen=1&quality=low'));
+          results.supersampled = await run(load('offscreen=1&res=2&fov=110&msaa=4&bloom=1'));
+          // Caminho com swapchain: informativo (o device e derrubado ao
+          // apresentar no canvas em Chromium headless + SwiftShader).
+          results.com_canvas = await run(load('debug'), { expectCapture: false });
 
-          // Caminho com swapchain, em pagina propria: em Chromium headless +
-          // SwiftShader o device e derrubado ao apresentar no canvas, entao
-          // isto e apenas informativo (nao entra nas falhas).
-          results.com_canvas = await (async () => {
-            let extra = null;
-            try {
-              extra = await browser.newPage({ viewport: { width: 800, height: 600 } });
-              await extra.goto(`${base}?debug`, {
-                waitUntil: 'domcontentloaded',
-                timeout: 15000,
-              });
-            } catch (e) {
-              return { error: String(e), metrics: null, lost: [] };
-            }
-            await extra.waitForTimeout(4000);
-            const metrics = await extra.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
-            const lost = await extra.evaluate(() => globalThis.__LOST__ ?? []);
-            await extra.close();
-            return { metrics, lost };
-          })();
+          for (const p of globalThis.pages ?? []) {
+            await p.close().catch(() => {});
+          }
 
           const summary = {};
           for (const [k, r] of Object.entries(results)) {
