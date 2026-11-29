@@ -72,9 +72,10 @@ pub fn analyze(
         return None;
     }
 
-    // Amostra no maximo ~16k pixels, com passo uniforme e ao menos 1.
+    // Amostra no maximo ~16k pixels: passo = raiz do fator de reducao (passo
+    // aplicado nos dois eixos, entao o custo cai com o quadrado).
     let total = width as u64 * height as u64;
-    let step = ((total / 16_384).max(1)) as u32;
+    let step = (total / 16_384).max(1).isqrt().max(1) as u32;
 
     let mut samples = 0u32;
     let mut luma_sum = 0u64;
@@ -150,7 +151,9 @@ mod tests {
         assert_eq!(padded_bytes_per_row(63), 256);
         assert_eq!(padded_bytes_per_row(64), 256);
         assert_eq!(padded_bytes_per_row(65), 512);
-        assert_eq!(padded_bytes_per_row(800), 3200);
+        assert_eq!(padded_bytes_per_row(128), 512);
+        // 800 * 4 = 3200 nao e multiplo de 256 -> sobe para 3328.
+        assert_eq!(padded_bytes_per_row(800), 3328);
         assert_eq!(padded_bytes_per_row(801), 3328);
     }
 
@@ -193,10 +196,9 @@ mod tests {
         let data = image(32, 32, |_, _| (10, 0, 240));
         let rgba = analyze(&data, 32, 32, false).unwrap();
         let bgra = analyze(&data, 32, 32, true).unwrap();
-        // A luminancia muda porque azul e vermelho pesam diferente.
-        assert!(rgba.mean_luma != bgra.mean_luma);
-        // Mas o resumo continua "renderizado" (cor solida + pouco variacao).
-        assert!(rgba.mean_luma > bgra.mean_luma);
+        // (10, 0, 240) em RGBA e um azul escuro; lido como BGRA vira um
+        // vermelho vivo, que pesa mais na luminancia (0.299 vs 0.114).
+        assert!(bgra.mean_luma > rgba.mean_luma, "{} {}", bgra.mean_luma, rgba.mean_luma);
     }
 
     #[test]

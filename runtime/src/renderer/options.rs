@@ -201,7 +201,8 @@ impl RenderOptions {
                     }
                 }
                 "capture" | "capture_frame" | "screenshot" => {
-                    out.capture_frame = parse_bool(&value);
+                    // Chave sem valor (`?capture`) liga a captura.
+                    out.capture_frame = value.is_empty() || parse_bool(&value);
                 }
                 _ => {}
             }
