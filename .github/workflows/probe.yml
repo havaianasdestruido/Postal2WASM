@@ -171,16 +171,29 @@ jobs:
           // o renderer nao usa swapchain e o proprio Rust le os pixels do frame
           // composto (`__POSTAL2_CAPTURE__`).
           const run = async (query, { frames = 30, expectCapture = true } = {}) => {
-            await page.goto(`${base}?${query}`);
+            try {
+              await page.goto(`${base}?${query}`, {
+                waitUntil: 'domcontentloaded',
+                timeout: 15000,
+              });
+            } catch (e) {
+              return { error: String(e), metrics: null, capture: null, lost: [] };
+            }
             let metrics = null;
             let capture = null;
-            for (let i = 0; i < 30; i++) {
+            for (let i = 0; i < 24; i++) {
               await page.waitForTimeout(500);
               metrics = await read('__POSTAL2_METRICS__');
               capture = await read('__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
             }
-            return { metrics, capture, lost: await page.evaluate(() => globalThis.__LOST__ ?? []) };
+            let lost = [];
+            try {
+              lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
+            } catch (e) {
+              lost = ['page travada: ' + String(e)];
+            }
+            return { metrics, capture, lost };
           };
 
           const rendered = (r) =>
