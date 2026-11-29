@@ -32,6 +32,14 @@ use super::scene::{MeshKind, Scene};
 use super::sky::sky_uniforms;
 use super::textures::{font_atlas, DecodedTexture};
 
+/// Alinhamento/estrato dos uniforms por item (offset dinamico). O WebGPU
+/// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
+/// (256 e o valor garantido) e o bloco de material usa 128 bytes.
+const UNIFORM_STRIDE: u64 = 256;
+/// Slots por frame: 1 (ceu) + malhas visiveis. 32 * 256 B = 8 KB, dentro do
+/// limite de `max_uniform_buffer_binding_size` do WebGPU (16 KB).
+const MAX_DRAW_SLOTS: usize = 32;
+
 /// Shader do mundo (opaco/esqueletal/particulas/ceu).
 const WORLD_SHADER: &str = r#"
 struct CameraUniforms {
@@ -582,12 +590,12 @@ impl WgpuRenderer {
         });
         let model_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("model-layout"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+            entries: &[dynamic_uniform_entry(0, wgpu::ShaderStages::VERTEX)],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material-layout"),
             entries: &[
-                uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                dynamic_uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
                 texture_entry(1),
                 sampler_entry(2),
                 texture_entry(3),
@@ -728,8 +736,13 @@ impl WgpuRenderer {
         // --- Buffers globais ---
         let camera_buffer = make_uniform_buffer(&device, "camera-buffer", 256);
         let sky_buffer = make_uniform_buffer(&device, "sky-buffer", 96);
-        let model_buffer = make_uniform_buffer(&device, "model-buffer", 128);
-        let material_buffer = make_uniform_buffer(&device, "material-buffer", 128);
+        let model_buffer =
+            make_uniform_buffer(&device, "model-buffer", UNIFORM_STRIDE * MAX_DRAW_SLOTS as u64);
+        let material_buffer = make_uniform_buffer(
+            &device,
+            "material-buffer",
+            UNIFORM_STRIDE * MAX_DRAW_SLOTS as u64,
+        );
         let lights_buffer = make_uniform_buffer(&device, "lights-buffer", 576);
         let bones_buffer = make_uniform_buffer(&device, "bones-buffer", 4096);
         let post_buffer = make_uniform_buffer(&device, "post-buffer", 128);
@@ -980,6 +993,11 @@ impl WgpuRenderer {
         let opaque = scene.sorted_opaque(&visible, camera.position);
         let transparent = scene.sorted_transparent(&visible, camera.position);
 
+        // --- Uniforms por item (slots com offset dinamico) ---
+        // Sem isso todos os draws leriam o ultimo valor escrito no buffer,
+        // porque `write_buffer` so e aplicado no submit.
+        let slots = self.write_draw_uniforms(scene, &opaque, &transparent);
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1020,29 +1038,20 @@ impl WgpuRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            // Ceu primeiro (sem profundidade). O material do ceu usa
-            // has_albedo=0 (gradiente); com cubemap, o jogo fornece a
-            // textura via material_bind_group_for na Phase 08.
-            let sky_mat = super::material::CompiledMaterial {
-                mode: super::material::MaterialMode::Cubemap,
-                albedo_ref: -1,
-                ..Default::default()
-            };
-            let sky_mat_u = material_uniforms(&sky_mat, sky_mat.uv_base);
-            self.queue
-                .write_buffer(&self.material_buffer, 0, bytemuck::cast_slice(&sky_mat_u));
+            // Ceu primeiro (sem profundidade): slot 0 (material do ceu com
+            // has_albedo = 0 -> gradiente; cubemap vem na Phase 08).
             pass.set_pipeline(&self.sky_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            pass.set_bind_group(1, &self.model_bind_group, &[]);
-            pass.set_bind_group(2, &self.sky_bind_group, &[]);
+            pass.set_bind_group(1, &self.model_bind_group, &[0]);
+            pass.set_bind_group(2, &self.sky_bind_group, &[0]);
             pass.draw(0..3, 0..1);
             // Opaco.
             for &idx in &opaque {
-                self.draw_mesh(&mut pass, scene, idx);
+                self.draw_mesh(&mut pass, scene, idx, slots[idx].unwrap_or(0));
             }
             // Transparente.
             for &idx in &transparent {
-                self.draw_mesh(&mut pass, scene, idx);
+                self.draw_mesh(&mut pass, scene, idx, slots[idx].unwrap_or(0));
             }
         }
 
@@ -1186,27 +1195,85 @@ impl WgpuRenderer {
         Ok(())
     }
 
-    /// Desenha uma malha da cena (com cache de buffers).
-    fn draw_mesh(&mut self, pass: &mut wgpu::RenderPass<'_>, scene: &Scene, idx: usize) {
-        let (kind, index_count, model_u, mat_u) = {
-            let mesh = &scene.meshes[idx];
-            if mesh.vertices.is_empty() || mesh.indices.is_empty() {
-                return;
+    /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.
+    ///
+    /// Slot 0 = ceu; slots seguintes = malhas (opacas primeiro, depois as
+    /// transparentes). O offset de cada slot e usado como offset dinamico no
+    /// `set_bind_group`, entao cada draw le seu proprio bloco mesmo que os
+    /// dados so cheguem a GPU no submit.
+    fn write_draw_uniforms(
+        &self,
+        scene: &Scene,
+        opaque: &[usize],
+        transparent: &[usize],
+    ) -> Vec<Option<u32>> {
+        let mut slots: Vec<Option<u32>> = vec![None; scene.meshes.len()];
+
+        // Slot 0: ceu (gradiente; albedo == -1 -> has_albedo = 0).
+        let sky_mat = super::material::CompiledMaterial {
+            mode: super::material::MaterialMode::Cubemap,
+            albedo_ref: -1,
+            ..Default::default()
+        };
+        let sky_mat_u = material_uniforms(&sky_mat, sky_mat.uv_base);
+        self.queue
+            .write_buffer(&self.material_buffer, 0, bytemuck::cast_slice(&sky_mat_u));
+        let mut identity_model = [0.0f32; 32];
+        identity_model[0..16].copy_from_slice(&super::math::Mat4::identity().to_array());
+        identity_model[16..32].copy_from_slice(&super::math::Mat4::identity().to_array());
+        self.queue
+            .write_buffer(&self.model_buffer, 0, bytemuck::cast_slice(&identity_model));
+
+        let mut used = 1usize;
+        for &idx in opaque.iter().chain(transparent.iter()) {
+            if used >= MAX_DRAW_SLOTS {
+                break;
             }
+            let Some(mesh) = scene.meshes.get(idx) else {
+                continue;
+            };
+            let offset = used as u64 * UNIFORM_STRIDE;
+            used += 1;
+
             let mut model_u = [0.0f32; 32];
             model_u[0..16].copy_from_slice(&mesh.model.to_array());
             model_u[16..32].copy_from_slice(&mesh.model.normal_matrix().to_array());
             let mat_u = material_uniforms(&mesh.material, mesh.material.uv_base);
-            (mesh.kind, mesh.indices.len() as u32, model_u, mat_u)
+            self.queue
+                .write_buffer(&self.model_buffer, offset, bytemuck::cast_slice(&model_u));
+            self.queue.write_buffer(
+                &self.material_buffer,
+                offset,
+                bytemuck::cast_slice(&mat_u),
+            );
+            slots[idx] = Some(offset as u32);
+        }
+        slots
+    }
+
+    /// Desenha uma malha da cena (com cache de buffers).
+    ///
+    /// `slot` e o offset dinamico dos uniforms do item (ver
+    /// [`Self::write_draw_uniforms`]).
+    fn draw_mesh(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scene: &Scene,
+        idx: usize,
+        slot: u32,
+    ) {
+        let (kind, index_count) = {
+            let Some(mesh) = scene.meshes.get(idx) else {
+                return;
+            };
+            if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+                return;
+            }
+            (mesh.kind, mesh.indices.len() as u32)
         };
         self.ensure_mesh_buffers(idx, &scene.meshes[idx]);
         // Bind group por material (cache; pode criar texturas).
         let bg = self.material_bind_group_for(scene, idx);
-        // Uniforms por item (modelo + material).
-        self.queue
-            .write_buffer(&self.model_buffer, 0, bytemuck::cast_slice(&model_u));
-        self.queue
-            .write_buffer(&self.material_buffer, 0, bytemuck::cast_slice(&mat_u));
         let pipeline = match kind {
             MeshKind::Static => &self.opaque_pipeline,
             MeshKind::Skinned => &self.skinned_pipeline,
@@ -1215,8 +1282,8 @@ impl WgpuRenderer {
         let gpu_mesh = &self.mesh_buffers[idx];
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        pass.set_bind_group(1, &self.model_bind_group, &[]);
-        pass.set_bind_group(2, &bg, &[]);
+        pass.set_bind_group(1, &self.model_bind_group, &[slot]);
+        pass.set_bind_group(2, &bg, &[slot]);
         pass.set_vertex_buffer(0, gpu_mesh.vertex_buffer.slice(..));
         pass.set_index_buffer(
             gpu_mesh.index_buffer.slice(..),
@@ -1470,6 +1537,20 @@ impl WgpuRenderer {
 // ---------------------------------------------------------------------------
 // Helpers de criacao (layouts, pipelines, buffers, texturas).
 // ---------------------------------------------------------------------------
+
+/// Entrada de uniform **com offset dinamico** (um bloco por item de desenho).
+fn dynamic_uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: wgpu::BufferSize::new(128),
+        },
+        count: None,
+    }
+}
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

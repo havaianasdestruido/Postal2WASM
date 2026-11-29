@@ -37,6 +37,64 @@ jobs:
             --target wasm32-unknown-unknown > /tmp/wasm.txt 2>&1
           echo "WASM_EXIT=$?" >> /tmp/wasm.txt
 
+      - name: Extrai e valida os shaders WGSL (naga)
+        run: |
+          set -e
+          mkdir -p /tmp/wgsl
+          python3 - <<'EOF'
+          import re, pathlib
+          src = pathlib.Path("runtime/src/renderer/gpu.rs").read_text()
+          for name in ("WORLD_SHADER", "SCREEN_SHADER", "CANVAS_SHADER"):
+              m = re.search(name + r': &str = r#"(.*?)"#;', src, re.S)
+              assert m, name
+              pathlib.Path("/tmp/wgsl/" + name + ".wgsl").write_text(m.group(1))
+              print("extraido", name)
+          EOF
+          mkdir -p /tmp/wgslcheck/src
+          cat > /tmp/wgslcheck/Cargo.toml <<'EOF'
+          [package]
+          name = "wgslcheck"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          naga = { version = "30", features = ["wgsl-in"] }
+          EOF
+          cat > /tmp/wgslcheck/src/main.rs <<'EOF'
+          fn main() {
+              let mut ok = true;
+              for name in ["WORLD_SHADER", "SCREEN_SHADER", "CANVAS_SHADER"] {
+                  let path = format!("/tmp/wgsl/{name}.wgsl");
+                  let src = std::fs::read_to_string(&path).unwrap();
+                  match naga::front::wgsl::parse_str(&src) {
+                      Ok(module) => {
+                          let mut validator = naga::valid::Validator::new(
+                              naga::valid::ValidationFlags::all(),
+                              naga::valid::Capabilities::empty(),
+                          );
+                          match validator.validate(&module) {
+                              Ok(_) => println!("{name}: OK"),
+                              Err(e) => {
+                                  ok = false;
+                                  println!("{name}: ERRO DE VALIDACAO: {e:?}");
+                              }
+                          }
+                      }
+                      Err(e) => {
+                          ok = false;
+                          println!("{name}: ERRO DE PARSE: {}", e.emit_to_string(&src));
+                      }
+                  }
+              }
+              if !ok {
+                  std::process::exit(1);
+              }
+          }
+          EOF
+          cd /tmp/wgslcheck && cargo run -q > /tmp/wgsl.txt 2>&1 || true
+          sed -i 's/\x1b\[[0-9;]*m//g' /tmp/wgsl.txt
+          cat /tmp/wgsl.txt
+
       - name: Publica resultado
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,6 +119,10 @@ jobs:
             echo 'Warnings:'
             echo '```'
             grep -E "^warning" -A4 /tmp/host.txt | head -60
+            echo '```'
+            echo 'WGSL (naga):'
+            echo '```'
+            head -80 /tmp/wgsl.txt
             echo '```'
             echo 'Detalhes host:'
             echo '```'
