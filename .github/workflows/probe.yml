@@ -294,19 +294,24 @@ jobs:
           await page.goto('http://127.0.0.1:8765/index.html?res=2&fov=110&msaa=2&bloom=0');
           results.supersampled = { metrics: await waitFrames(30), pixels: await sample() };
 
+          // 5/6) Isola as variaveis: escala != 1.0 vs MSAA 1x vs bloom off.
+          await page.goto('http://127.0.0.1:8765/index.html?msaa=1&bloom=1&res=1');
+          results.msaa1_only = { metrics: await waitFrames(30), pixels: await sample() };
+
+          await page.goto('http://127.0.0.1:8765/index.html?msaa=4&bloom=1&res=0.5');
+          results.scaled_only = { metrics: await waitFrames(30), pixels: await sample() };
+
+          await page.goto('http://127.0.0.1:8765/index.html?msaa=4&bloom=0&res=1');
+          results.no_bloom_only = { metrics: await waitFrames(30), pixels: await sample() };
+
           const errors = logs.filter((l) => /pageerror|validation|WebGPU: |indisponivel|panic/i.test(l));
           console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 60) }, null, 2));
           await browser.close();
 
           const ok = (r) =>
             r && r.metrics && r.metrics.frames > 10 && r.pixels && r.pixels.mean > 3 && r.pixels.distinct >= 6;
-          const allOk =
-            results.default.gpu.adapter &&
-            ok(results.default) &&
-            ok(results.resized) &&
-            ok(results.low) &&
-            ok(results.supersampled) &&
-            errors.length === 0;
+          const keys = Object.keys(results).filter((k) => k !== 'greenCanvas');
+          const allOk = results.default.gpu.adapter && keys.every((k) => ok(results[k])) && errors.length === 0;
           process.exit(allOk ? 0 : 1);
           JS
           cd /tmp/smoke
