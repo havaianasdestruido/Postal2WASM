@@ -109,6 +109,10 @@ pub struct WgpuRenderer {
     /// Resultado do `mapAsync` de um buffer pequeno criado no `init`
     /// (diagnostico do smoke test).
     map_probe: Option<wgpu::Buffer>,
+    /// O adapter tambem precisa viver: se for liberado, o Chromium derruba a
+    /// referencia de instancia do Dawn e qualquer `mapAsync` posterior aborta
+    /// com `AbortError` (mesmo efeito de descartar a instancia).
+    adapter: wgpu::Adapter,
     /// A instancia PRECISA viver enquanto o renderer existir: no backend WebGPU
     /// da web, descartar a instancia invalida o "external instance reference" e
     /// qualquer `mapAsync` posterior (leitura de pixels) e abortado com
@@ -506,6 +510,7 @@ impl WgpuRenderer {
 
         Ok(Self {
             js_gpu,
+            adapter,
             instance,
             map_probe: Some(map_probe_buffer),
             device,
