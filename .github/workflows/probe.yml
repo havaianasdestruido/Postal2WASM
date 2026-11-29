@@ -197,6 +197,49 @@ jobs:
             }
           });
 
+          // Diagnostico: copia textura->buffer + mapAsync funciona?
+          results.copyMapTest = await page.evaluate(async () => {
+            try {
+              const adapter = await navigator.gpu.requestAdapter();
+              const device = await adapter.requestDevice();
+              const tex = device.createTexture({
+                size: [64, 64],
+                format: 'rgba8unorm',
+                usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+              });
+              const bpr = 256;
+              const buf = device.createBuffer({
+                size: bpr * 64,
+                usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+              });
+              const enc = device.createCommandEncoder();
+              const pass = enc.beginRenderPass({
+                colorAttachments: [
+                  {
+                    view: tex.createView(),
+                    clearValue: { r: 1, g: 0, b: 0, a: 1 },
+                    loadOp: 'clear',
+                    storeOp: 'store',
+                  },
+                ],
+              });
+              pass.end();
+              enc.copyTextureToBuffer(
+                { texture: tex },
+                { buffer: buf, bytesPerRow: bpr, rowsPerImage: 64 },
+                [64, 64, 1],
+              );
+              device.queue.submit([enc.finish()]);
+              await buf.mapAsync(GPUMapMode.READ);
+              const data = new Uint8Array(buf.getMappedRange());
+              const red = data[0];
+              buf.unmap();
+              return { ok: red === 255, red };
+            } catch (e) {
+              return { ok: false, error: String(e) };
+            }
+          });
+
           // 2) Viewport diferente: superficie e targets recriados.
           await page.setViewportSize({ width: 1024, height: 640 });
           results.resized = await run({ url: `${base}?capture=1` });
@@ -213,7 +256,7 @@ jobs:
           );
           await browser.close();
 
-          const keys = Object.keys(results).filter((k) => k !== 'mapTest');
+          const keys = Object.keys(results).filter((k) => !k.endsWith('Test'));
           const allOk = keys.every((k) => ok(results[k])) && errors.length === 0;
           if (!allOk) {
             console.log('SMOKE_FAILURES=' + keys.filter((k) => !ok(results[k])).join(','));
