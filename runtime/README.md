@@ -76,10 +76,21 @@ GPU (`wasm32`):
 - `input.rs` — mouse look (URU), WASD/setas, sprint, limite de pitch.
 - `scene.rs` — montagem da cena (culling por frustum, ordenação opaco/
   transparente, atualização de partículas) e `Scene::demo()`.
-- `gpu.rs` (`wasm32`) — pipelines WGSL `WORLD`/`SCREEN`/`CANVAS` (opaco,
-  esqueletal, partículas, céu, bloom, composite, canvas), depth
-  `Depth32Float`, MSAA configurável, bind groups por material, upload de
-  texturas, execução do frame graph e HUD Canvas por cima do composite.
+- `shaders.rs` — WGSL de `WORLD`/`SCREEN`/`CANVAS` em um módulo testável no
+  host: os testes recalculam tamanho/alinhamento de cada `struct` WGSL e
+  falham se ele não couber no buffer correspondente.
+- `capture.rs` — leitura/análise dos pixels do frame composto (luminância
+  média, cores distintas) usada pelos testes de fumaça.
+- `gpu.rs` (`wasm32`) — pipelines WGSL (opaco, esqueletal, partículas, céu,
+  bloom, composite, canvas) com `DepthMode` explícito por pass, MSAA (1x/4x),
+  bind groups com offset dinâmico por item, upload de texturas, execução do
+  frame graph e HUD Canvas por cima do composite.
+
+Com `?capture=1` (ou `?offscreen=1`, que dispensa a swapchain) o renderer lê o
+frame composto de volta da GPU e publica o resumo em
+`globalThis.__POSTAL2_CAPTURE__`; é isso que o workflow
+`.github/workflows/webgpu-smoke.yml` usa para garantir, num Chromium headless,
+que o jogo realmente desenha (e não só que o loop de frames roda).
 
 Checklist e critérios de aceite: `PHASES.md` (Phase 06).
 
