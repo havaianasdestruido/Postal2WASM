@@ -95,6 +95,84 @@ jobs:
           sed -i 's/\x1b\[[0-9;]*m//g' /tmp/wgsl.txt
           cat /tmp/wgsl.txt
 
+      - name: Smoke test no navegador (Chromium + WebGPU/SwiftShader)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/smoke
+          if [ ! -x /tmp/wasm-bindgen-bin/wasm-bindgen ]; then
+            mkdir -p /tmp/wasm-bindgen-bin /tmp/wb
+            TARBALL="wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz"
+            curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/${TARBALL}" -o "/tmp/wb/${TARBALL}"
+            mkdir -p /tmp/wb/extract
+            tar -xzf "/tmp/wb/${TARBALL}" -C /tmp/wb/extract
+            cp "$(find /tmp/wb/extract -type f -name wasm-bindgen | head -n1)" /tmp/wasm-bindgen-bin/wasm-bindgen
+            chmod +x /tmp/wasm-bindgen-bin/wasm-bindgen
+          fi
+          /tmp/wasm-bindgen-bin/wasm-bindgen --target web --no-typescript \
+            --out-dir /tmp/smoke --out-name postal2_runtime \
+            runtime/target/wasm32-unknown-unknown/release/postal2_runtime.wasm
+          cat > /tmp/smoke/index.html <<'HTML'
+          <!doctype html><html><body style="margin:0;background:#000">
+          <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
+          <script type="module">
+          try {
+            const glue = await import('./postal2_runtime.js');
+            await glue.default({ module_or_path: './postal2_runtime_bg.wasm' });
+            glue.postal2_start(true);
+          } catch (e) {
+            console.error('boot falhou: ' + e);
+          }
+          </script></body></html>
+          HTML
+          cat > /tmp/smoke/smoke.mjs <<'JS'
+          import { chromium } from 'playwright';
+
+          const flags = [
+            '--enable-unsafe-webgpu',
+            '--enable-features=Vulkan,UseSkiaRenderer',
+            '--use-angle=vulkan',
+            '--use-vulkan=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--disable-vulkan-surface',
+            '--no-sandbox',
+          ];
+          const browser = await chromium.launch({ headless: true, args: flags });
+          const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+          const logs = [];
+          page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+          page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+          await page.goto('http://127.0.0.1:8765/index.html');
+          const gpu = await page.evaluate(async () => {
+            if (!navigator.gpu) return { gpu: false };
+            try {
+              const a = await navigator.gpu.requestAdapter();
+              return { gpu: true, adapter: !!a };
+            } catch (e) {
+              return { gpu: true, adapter: false, error: String(e) };
+            }
+          });
+          let metrics = null;
+          for (let i = 0; i < 40; i++) {
+            await page.waitForTimeout(500);
+            metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
+            if (metrics && metrics.frames > 30) break;
+          }
+          console.log(JSON.stringify({ gpu, metrics, logs: logs.slice(0, 40) }, null, 2));
+          await browser.close();
+          const ok = !!gpu.gpu && !!gpu.adapter && !!metrics && metrics.frames > 10;
+          process.exit(ok ? 0 : 1);
+          JS
+          cd /tmp/smoke
+          npm init -y > /dev/null 2>&1
+          npm install playwright@latest > /tmp/npm.txt 2>&1
+          npx playwright install --with-deps chromium >> /tmp/npm.txt 2>&1
+          (python3 -m http.server 8765 > /dev/null 2>&1 &)
+          sleep 2
+          node smoke.mjs > /tmp/smoke.txt 2>&1
+          echo "SMOKE_EXIT=$?" >> /tmp/smoke.txt
+          cat /tmp/smoke.txt
+
       - name: Publica resultado
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -119,6 +197,10 @@ jobs:
             echo 'Warnings:'
             echo '```'
             grep -E "^warning" -A4 /tmp/host.txt | head -60
+            echo '```'
+            echo 'Smoke test (navegador):'
+            echo '```'
+            head -120 /tmp/smoke.txt 2>/dev/null || echo 'sem saida'
             echo '```'
             echo 'WGSL (naga):'
             echo '```'
