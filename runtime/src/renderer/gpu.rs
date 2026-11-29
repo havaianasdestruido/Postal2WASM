@@ -424,7 +424,7 @@ impl WgpuRenderer {
         let model_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("model-bind-group"),
             layout: &model_layout,
-            entries: &[buffer_entry(0, &model_buffer)],
+            entries: &[dynamic_buffer_entry(0, &model_buffer)],
         });
         let canvas_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("canvas-bind-group"),
@@ -452,7 +452,7 @@ impl WgpuRenderer {
             label: Some("sky-bind-group"),
             layout: &material_layout,
             entries: &[
-                buffer_entry(0, &material_buffer),
+                dynamic_buffer_entry(0, &material_buffer),
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&fallback_view),
@@ -1235,7 +1235,7 @@ impl WgpuRenderer {
             label: Some("material-bind-group"),
             layout: &self.material_layout,
             entries: &[
-                buffer_entry(0, &self.material_buffer),
+                dynamic_buffer_entry(0, &self.material_buffer),
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&albedo_view),
@@ -1450,6 +1450,22 @@ fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_>
             buffer,
             offset: 0,
             size: None,
+        }),
+    }
+}
+
+/// Entrada de um buffer com offset dinamico.
+///
+/// O `size` PRECISA ser o tamanho de um slot: sem ele o binding vai ate o fim
+/// do buffer e qualquer offset dinamico > 0 fica fora dos limites (o WebGPU
+/// rejeita o `set_bind_group` e invalida o command buffer).
+fn dynamic_buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer,
+            offset: 0,
+            size: std::num::NonZeroU64::new(UNIFORM_STRIDE),
         }),
     }
 }
