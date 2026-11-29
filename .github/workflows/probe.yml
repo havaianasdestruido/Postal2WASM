@@ -155,8 +155,9 @@ jobs:
                 device.lost.then((info) => {
                   globalThis.__LOST__.push(info.reason + ': ' + info.message);
                   console.error(
-                    'device #' + device.__postal2Serial + ' perdido @' +
-                      Math.round(performance.now()) + 'ms: ' + info.reason + ' ' + info.message,
+                    'device #' + device.__postal2Serial + ' perdido @Date.now()=' +
+                      Date.now() + ' (' + Math.round(performance.now()) + 'ms): ' +
+                      info.reason + ' ' + info.message,
                   );
                 });
                 return device;

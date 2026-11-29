@@ -538,6 +538,10 @@ impl WgpuRenderer {
             );
         });
 
+        web_sys::console::log_1(
+            &format!("[Postal2WASM] init ok @{}", js_sys::Date::now()).into(),
+        );
+
         Ok(Self {
             js_gpu,
             adapter,
@@ -618,6 +622,13 @@ impl WgpuRenderer {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
+            web_sys::console::log_1(
+                &format!(
+                    "[Postal2WASM] resize {width}x{height} @{}",
+                    js_sys::Date::now()
+                )
+                .into(),
+            );
         }
         self.ensure_targets(width, height);
     }
@@ -632,6 +643,11 @@ impl WgpuRenderer {
         // Diagnostico 4: um buffer pequeno mapeado no meio do loop confirma se
         // a leitura continua funcionando depois do `init`.
         self.frames_seen = self.frames_seen.saturating_add(1);
+        if self.frames_seen == 1 {
+            web_sys::console::log_1(
+                &format!("[Postal2WASM] frame 1 @{}", js_sys::Date::now()).into(),
+            );
+        }
         if self.frames_seen == 60 && self.map_probe_late.is_none() {
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("map-probe-late"),
