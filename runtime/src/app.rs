@@ -443,7 +443,7 @@ impl State {
             &JsValue::from_str("__POSTAL2_CAPTURE__"),
             &obj,
         );
-        if self.opts.debug {
+        if self.debug {
             web_sys::console::log_1(
                 &format!(
                     "[Postal2WASM] captura: {}x{} luma={} cores={} acesos={}% renderizou={}",
