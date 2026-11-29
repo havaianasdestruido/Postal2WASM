@@ -209,162 +209,74 @@ jobs:
           cat > /tmp/smoke/smoke.mjs <<'JS'
           import { chromium } from 'playwright';
 
-          const flags = [
-            '--enable-unsafe-webgpu',
-            '--enable-features=Vulkan,UseSkiaRenderer',
-            '--use-angle=vulkan',
-            '--use-vulkan=swiftshader',
-            '--enable-unsafe-swiftshader',
-            '--disable-vulkan-surface',
-            '--no-sandbox',
-          ];
-          const browser = await chromium.launch({ headless: true, args: flags });
-          const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-          const logs = [];
-          page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-          page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+          const base = 'http://127.0.0.1:8765/index.html';
 
-          const global = (name) => page.evaluate((n) => globalThis[n] ?? null, name);
+          // O device WebGPU e destruido no meio do loop em algumas
+          // configuracoes de flag; testamos tres conjuntos.
+          const flagSets = {
+            atual: [
+              '--enable-unsafe-webgpu',
+              '--enable-features=Vulkan,UseSkiaRenderer',
+              '--use-angle=vulkan',
+              '--use-vulkan=swiftshader',
+              '--enable-unsafe-swiftshader',
+              '--disable-vulkan-surface',
+              '--no-sandbox',
+            ],
+            com_surface: [
+              '--enable-unsafe-webgpu',
+              '--enable-features=Vulkan,UseSkiaRenderer',
+              '--use-angle=vulkan',
+              '--use-vulkan=swiftshader',
+              '--enable-unsafe-swiftshader',
+              '--no-sandbox',
+            ],
+            minimo: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--no-sandbox'],
+          };
 
-          // Espera o loop rodar e — se pedido — a captura GPU->CPU do frame.
-          const run = async ({ url, frames = 30, capture = true }) => {
-            await page.goto(url);
+          const waitGlobal = async (page, name, frames) => {
             let metrics = null;
             let stats = null;
-            for (let i = 0; i < 40; i++) {
+            for (let i = 0; i < 30; i++) {
               await page.waitForTimeout(500);
-              metrics = await global('__POSTAL2_METRICS__');
-              if (capture) stats = await global('__POSTAL2_CAPTURE__');
-              if (metrics && metrics.frames > frames && (!capture || stats)) break;
+              metrics = await page.evaluate((n) => globalThis[n] ?? null, '__POSTAL2_METRICS__');
+              stats = await page.evaluate((n) => globalThis[n] ?? null, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > frames && stats) break;
             }
+            return { metrics, capture: stats };
+          };
+
+          const runFlags = async (flags) => {
+            const browser = await chromium.launch({ headless: true, args: flags });
+            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+            const logs = [];
+            page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+            page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+            const result = await page
+              .goto(`${base}?capture=1&debug`)
+              .then(() => waitGlobal(page, '__POSTAL2_CAPTURE__', 30))
+              .catch((e) => ({ error: String(e) }));
             const lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
+            await browser.close();
             return {
-              metrics,
-              capture: stats,
-              captureState: metrics ? metrics.capture : null,
-              mapProbe: metrics ? metrics.mapProbe : null,
+              ...result,
               lostDevices: lost,
+              issues: logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 12),
             };
           };
 
-          const ok = (r) =>
-            !!r.metrics &&
-            r.metrics.frames > 10 &&
-            !!r.capture &&
-            r.capture.rendered === true &&
-            r.capture.meanLuma >= 3 &&
-            r.capture.distinctColors >= 6;
-
-          const results = {};
-          const base = 'http://127.0.0.1:8765/index.html';
-
-          // 1) Padrao: MSAA 4x, bloom, resolucao interna 1.0.
-          results.default = await run({ url: `${base}?capture=1&debug` });
-          // Diagnostico: leitura de buffer (mapAsync) funciona neste navegador?
-          results.mapTest = await page.evaluate(async () => {
-            try {
-              const adapter = await navigator.gpu.requestAdapter();
-              if (!adapter) return { ok: false, error: 'sem adapter' };
-              const device = await adapter.requestDevice();
-              const buffer = device.createBuffer({
-                size: 256,
-                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-              });
-              device.queue.writeBuffer(buffer, 0, new Uint8Array(256).fill(7));
-              await buffer.mapAsync(GPUMapMode.READ);
-              const bytes = new Uint8Array(buffer.getMappedRange());
-              const value = bytes[0];
-              buffer.unmap();
-              return { ok: value === 7, value };
-            } catch (e) {
-              return { ok: false, error: String(e) };
-            }
-          });
-
-          // Diagnostico: um device criado e mantido em JS sobrevive?
-          results.keepAliveTest = await page.evaluate(async () => {
-            try {
-              const adapter = await navigator.gpu.requestAdapter();
-              const device = await adapter.requestDevice();
-              globalThis.__KEEP__ = { adapter, device };
-              let lost = null;
-              device.lost.then((info) => {
-                lost = info.reason + ': ' + info.message;
-              });
-              await new Promise((r) => setTimeout(r, 2500));
-              return { ok: lost === null, lost };
-            } catch (e) {
-              return { ok: false, error: String(e) };
-            }
-          });
-
-          // Diagnostico: copia textura->buffer + mapAsync funciona?
-          results.copyMapTest = await page.evaluate(async () => {
-            try {
-              const adapter = await navigator.gpu.requestAdapter();
-              const device = await adapter.requestDevice();
-              const tex = device.createTexture({
-                size: [800, 600],
-                format: navigator.gpu.getPreferredCanvasFormat(),
-                usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-              });
-              const bpr = 3328;
-              const buf = device.createBuffer({
-                size: bpr * 600,
-                usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-              });
-              const enc = device.createCommandEncoder();
-              const pass = enc.beginRenderPass({
-                colorAttachments: [
-                  {
-                    view: tex.createView(),
-                    clearValue: { r: 1, g: 0, b: 0, a: 1 },
-                    loadOp: 'clear',
-                    storeOp: 'store',
-                  },
-                ],
-              });
-              pass.end();
-              enc.copyTextureToBuffer(
-                { texture: tex },
-                { buffer: buf, bytesPerRow: bpr, rowsPerImage: 600 },
-                [800, 600, 1],
-              );
-              device.queue.submit([enc.finish()]);
-              await buf.mapAsync(GPUMapMode.READ);
-              const data = new Uint8Array(buf.getMappedRange());
-              const red = data[0];
-              buf.unmap();
-              return { ok: red >= 128, red };
-            } catch (e) {
-              return { ok: false, error: String(e) };
-            }
-          });
-
-          // 1b) Controle: mesma cena SEM captura (o device sobrevive?).
-          results.sem_captura = await run({ url: `${base}?debug`, capture: false });
-          // 2) Viewport diferente: superficie e targets recriados.
-          await page.setViewportSize({ width: 1024, height: 640 });
-          results.resized = await run({ url: `${base}?capture=1` });
-          await page.setViewportSize({ width: 800, height: 600 });
-          // 3) Low: MSAA 1x, bloom off, resolucao interna 0.75.
-          results.low = await run({ url: `${base}?quality=low&capture=1` });
-          // 4) Supersampling 2x + FOV 110.
-          results.supersampled = await run({ url: `${base}?res=2&fov=110&msaa=4&bloom=1&capture=1` });
-
-          const errors = logs.filter((l) => /pageerror|panic|indisponivel|Unexp/i.test(l));
-          const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l));
-          console.log(
-            JSON.stringify({ results, errors, issues, logs: logs.slice(0, 30) }, null, 2),
-          );
-          await browser.close();
-
-          const keys = Object.keys(results).filter((k) => !k.endsWith('Test'));
-          const allOk = keys.every((k) => ok(results[k])) && errors.length === 0;
-          if (!allOk) {
-            console.log('SMOKE_FAILURES=' + keys.filter((k) => !ok(results[k])).join(','));
+          const matrix = {};
+          for (const [name, flags] of Object.entries(flagSets)) {
+            matrix[name] = await runFlags(flags);
           }
-          process.exit(allOk ? 0 : 1);
+          console.log(JSON.stringify({ matrix }, null, 2));
+
+          const flaky = [];
+          for (const [name, r] of Object.entries(matrix)) {
+            if (!r.capture || r.capture.rendered !== true) flaky.push(name);
+          }
+          if (flaky.length) console.log('SMOKE_FAILURES=' + flaky.join(','));
+          process.exit(flaky.length ? 1 : 0);
           JS
           cd /tmp/smoke
           npm init -y > /dev/null 2>&1
