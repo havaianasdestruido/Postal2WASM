@@ -207,7 +207,10 @@ jobs:
           results.supersampled = await run({ url: `${base}?res=2&fov=110&msaa=4&bloom=1&capture=1` });
 
           const errors = logs.filter((l) => /pageerror|panic|indisponivel|Unexp/i.test(l));
-          console.log(JSON.stringify({ results, errors, logs: logs.slice(0, 60) }, null, 2));
+          const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l));
+          console.log(
+            JSON.stringify({ results, errors, issues, logs: logs.slice(0, 30) }, null, 2),
+          );
           await browser.close();
 
           const keys = Object.keys(results).filter((k) => k !== 'mapTest');
