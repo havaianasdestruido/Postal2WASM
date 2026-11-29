@@ -39,33 +39,6 @@ use super::textures::{font_atlas, DecodedTexture};
 /// 2 = erro. O callback nao pode capturar `self` (precisa ser `Send` na
 /// assinatura do wgpu), entao ele so mexe neste estado global.
 static CAPTURE_MAP: AtomicU8 = AtomicU8::new(0);
-/// Resultado do `mapAsync` de diagnostico feito no `init`.
-static MAP_PROBE: AtomicU8 = AtomicU8::new(MAP_IDLE);
-/// Resultado do `mapAsync` do buffer de captura antes de qualquer copia.
-static MAP_PROBE2: AtomicU8 = AtomicU8::new(MAP_IDLE);
-/// Resultado do `mapAsync` de um buffer de 2 MB criado no `init` (mesmo
-/// tamanho de uma captura).
-static MAP_PROBE3: AtomicU8 = AtomicU8::new(MAP_IDLE);
-/// Resultado do `mapAsync` de um buffer pequeno criado no meio do loop.
-static MAP_PROBE4: AtomicU8 = AtomicU8::new(MAP_IDLE);
-const MAP_IDLE: u8 = 0;
-const MAP_OK: u8 = 1;
-const MAP_ERR: u8 = 2;
-
-/// Alinhamento/estrato dos uniforms por item (offset dinamico). O WebGPU
-/// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
-/// (256 e o valor garantido) e o bloco de material usa 128 bytes.
-const UNIFORM_STRIDE: u64 = 256;
-/// TEMPORARIO: modo de renderizacao para bisseccao no CI.
-/// `globalThis.__POSTAL2_RENDER_MODE__`: `""`/0 = normal, 1 = sem present,
-/// 2 = sem submit, 3 = sem desenhar nada.
-fn debug_render_mode() -> u8 {
-    let Ok(value) = js_sys::Reflect::get(&js_sys::global(), &"__POSTAL2_RENDER_MODE__".into())
-    else {
-        return 0;
-    };
-    value.as_f64().map(|v| v as u8).unwrap_or(0)
-}
 
 /// Frames que a leitura GPU->CPU pode levar antes de desistir (evita ficar
 /// esperando para sempre se o `map_async` nunca resolver).
@@ -78,8 +51,6 @@ pub enum CaptureState {
     Off,
     /// Ligada: a proxima composicao vai para a textura de captura.
     Requested,
-    /// Diagnostico: mapeando o buffer recem-criado, antes de qualquer copia.
-    ProbePending,
     /// Copia enviada; esperando o `map_async` resolver.
     Pending,
     /// Resumo publicado.
@@ -93,7 +64,6 @@ impl CaptureState {
         match self {
             Self::Off => "off",
             Self::Requested => "requested",
-            Self::ProbePending => "probe",
             Self::Pending => "pending",
             Self::Done => "done",
             Self::Failed => "failed",
@@ -123,27 +93,8 @@ struct GpuMesh {
 /// Renderer WebGPU da Fase 06.
 #[allow(dead_code)]
 pub struct WgpuRenderer {
-    /// Referencia JS de `navigator.gpu`. Mantida viva de proposito: alguns
-    /// navegadores amarram a "external instance reference" a ela, e sem isso
-    /// `mapAsync` (leitura de pixels) falha com `AbortError`.
-    js_gpu: wasm_bindgen::JsValue,
-    /// Resultado do `mapAsync` de um buffer pequeno criado no `init`
-    /// (diagnostico do smoke test).
-    map_probe: Option<wgpu::Buffer>,
-    /// Buffer de 2 MB mapeado no `init` (diagnostico).
-    map_probe_big: Option<wgpu::Buffer>,
-    /// Buffer pequeno mapeado no meio do loop (diagnostico).
-    map_probe_late: Option<wgpu::Buffer>,
-    /// Frames processados (agenda os diagnosticos).
-    frames_seen: u32,
-    /// O adapter tambem precisa viver: se for liberado, o Chromium derruba a
-    /// referencia de instancia do Dawn e qualquer `mapAsync` posterior aborta
-    /// com `AbortError` (mesmo efeito de descartar a instancia).
-    adapter: wgpu::Adapter,
-    /// A instancia PRECISA viver enquanto o renderer existir: no backend WebGPU
-    /// da web, descartar a instancia invalida o "external instance reference" e
-    /// qualquer `mapAsync` posterior (leitura de pixels) e abortado com
-    /// `AbortError: A valid external Instance reference no longer exists`.
+    /// A instancia precisa viver tanto quanto o renderer: ela e dona do
+    /// adapter e da superficie (e, no backend web, do contexto do canvas).
     instance: wgpu::Instance,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -203,7 +154,7 @@ pub struct WgpuRenderer {
     font_view: wgpu::TextureView,
     // Cache de malhas.
     mesh_buffers: Vec<GpuMesh>,
-    // Leitura do frame composto (`?capture=1`, testes de fumaca).
+    // Leitura do frame composto (`?capture=1` / `?offscreen=1`).
     capture_texture: Option<wgpu::Texture>,
     capture_view: Option<wgpu::TextureView>,
     capture_buffer: Option<wgpu::Buffer>,
@@ -217,13 +168,6 @@ impl WgpuRenderer {
     /// Inicializa o WebGPU e todos os pipelines. `Err(msg)` = WebGPU
     /// indisponivel (o chamador desenha a mensagem no canvas 2D).
     pub async fn init(canvas: HtmlCanvasElement, opts: &RenderOptions) -> Result<Self, String> {
-        // Referencia JS de `navigator.gpu`, mantida no renderer (ver campo).
-        let js_gpu = js_sys::Reflect::get(&js_sys::global(), &wasm_bindgen::JsValue::from_str("navigator"))
-            .ok()
-            .and_then(|nav| {
-                js_sys::Reflect::get(&nav, &wasm_bindgen::JsValue::from_str("gpu")).ok()
-            })
-            .unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance
@@ -516,51 +460,8 @@ impl WgpuRenderer {
             ],
         });
 
-        // Diagnostico: um `mapAsync` trivial logo depois do `init` mostra se a
-        // leitura de buffers funciona (e publica o resultado em
-        // `globalThis.__POSTAL2_METRICS__.mapProbe`).
-        let map_probe_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("map-probe"),
-            size: 256,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&map_probe_buffer, 0, &[7u8; 256]);
-        map_probe_buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, |result| {
-                MAP_PROBE.store(
-                    if result.is_ok() { MAP_OK } else { MAP_ERR },
-                    Ordering::SeqCst,
-                );
-            });
-
-        // Diagnostico 3: buffer grande (2 MB) mapeado ainda dentro do `init`.
-        let big_probe = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("map-probe-big"),
-            size: 2 * 1024 * 1024,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        big_probe.slice(..).map_async(wgpu::MapMode::Read, |result| {
-            MAP_PROBE3.store(
-                if result.is_ok() { MAP_OK } else { MAP_ERR },
-                Ordering::SeqCst,
-            );
-        });
-
-        web_sys::console::log_1(
-            &format!("[Postal2WASM] init ok @{}", js_sys::Date::now()).into(),
-        );
-
         Ok(Self {
-            js_gpu,
-            adapter,
             instance,
-            map_probe: Some(map_probe_buffer),
-            map_probe_big: Some(big_probe),
-            map_probe_late: None,
-            frames_seen: 0,
             device,
             queue,
             surface,
@@ -633,13 +534,6 @@ impl WgpuRenderer {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
-            web_sys::console::log_1(
-                &format!(
-                    "[Postal2WASM] resize {width}x{height} @{}",
-                    js_sys::Date::now()
-                )
-                .into(),
-            );
         }
         self.ensure_targets(width, height);
     }
@@ -651,36 +545,6 @@ impl WgpuRenderer {
 
     /// Renderiza um frame da cena.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time_s: f32) -> Result<(), String> {
-        let mode = debug_render_mode();
-        if mode == 3 {
-            return Ok(());
-        }
-
-        // Diagnostico 4: um buffer pequeno mapeado no meio do loop confirma se
-        // a leitura continua funcionando depois do `init`.
-        self.frames_seen = self.frames_seen.saturating_add(1);
-        if self.frames_seen == 1 {
-            web_sys::console::log_1(
-                &format!("[Postal2WASM] frame 1 @{}", js_sys::Date::now()).into(),
-            );
-        }
-        if self.frames_seen == 60 && self.map_probe_late.is_none() {
-            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("map-probe-late"),
-                size: 256,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            self.queue.write_buffer(&buffer, 0, &[7u8; 256]);
-            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                MAP_PROBE4.store(
-                    if result.is_ok() { MAP_OK } else { MAP_ERR },
-                    Ordering::SeqCst,
-                );
-            });
-            self.map_probe_late = Some(buffer);
-        }
-
         let (screen_w, screen_h) = self.size();
         self.ensure_targets(screen_w, screen_h);
         let (internal_w, internal_h) = self.opts.internal_size(screen_w, screen_h);
@@ -726,37 +590,50 @@ impl WgpuRenderer {
         let graph = FrameGraph::build(screen_w, screen_h, &self.opts);
         graph.validate()?;
 
-        // --- Adquire a superficie ---
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                drop(frame);
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
+        // --- Alvo do frame ---
+        // `?offscreen=1` nao usa swapchain: a composicao (e o HUD) vao direto
+        // para a textura de captura, que e lida para a CPU. Serve para testes
+        // de fumaca e capturas em navegadores headless, onde apresentar no
+        // canvas pode derrubar o device.
+        let mut frame_holder: Option<wgpu::SurfaceTexture> = None;
+        let surface_view = if self.opts.offscreen {
+            if self.capture_state == CaptureState::Off {
+                self.capture_state = CaptureState::Requested;
             }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
+            if !matches!(self.capture_state, CaptureState::Done | CaptureState::Failed) {
+                self.ensure_capture_target(screen_w, screen_h);
             }
-            wgpu::CurrentSurfaceTexture::Lost => {
-                return Err("surface WebGPU perdida".to_string());
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Err("WebGPU reportou erro de validacao".to_string());
-            }
+            self.capture_view
+                .clone()
+                .ok_or("alvo offscreen nao criado".to_string())?
+        } else {
+            let frame = match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    drop(frame);
+                    self.surface.configure(&self.device, &self.config);
+                    return Ok(());
+                }
+                wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.surface.configure(&self.device, &self.config);
+                    return Ok(());
+                }
+                wgpu::CurrentSurfaceTexture::Lost => {
+                    return Err("surface WebGPU perdida".to_string());
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    return Ok(());
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    return Err("WebGPU reportou erro de validacao".to_string());
+                }
+            };
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            frame_holder = Some(frame);
+            view
         };
-        if mode == 4 {
-            // Bisseccao: apenas adquirir e apresentar a textura da superficie.
-            self.queue.present(frame);
-            return Ok(());
-        }
-
-        let surface_view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
 
         // Clones das views (TextureView e um handle barato): libera o
         // emprestimo de `self` para `draw_mesh(&mut self, ..)`.
@@ -776,11 +653,6 @@ impl WgpuRenderer {
         // Sem isso todos os draws leriam o ultimo valor escrito no buffer,
         // porque `write_buffer` so e aplicado no submit.
         let slots = self.write_draw_uniforms(scene, &opaque, &transparent);
-        if mode == 5 {
-            // Bisseccao: uniforms escritos, nenhum passe gravado.
-            self.queue.present(frame);
-            return Ok(());
-        }
 
         let mut encoder = self
             .device
@@ -919,7 +791,7 @@ impl WgpuRenderer {
         // Com `?capture=1` o resultado vai para uma textura propria, que e
         // copiada para a CPU para os testes de fumaca. A passada de HUD
         // continua indo para a superficie.
-        let capture_target = if mode == 6 { None } else { self.prepare_capture() };
+        let mut capture_target = self.prepare_capture();
         {
             let bg = self.screen_bind_group(&scene_view, &bloom_a_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -984,14 +856,12 @@ impl WgpuRenderer {
             self.encode_capture_copy(&mut encoder);
         }
 
-        if mode != 2 {
-            self.queue.submit(Some(encoder.finish()));
-        }
-        if mode == 0 {
+        self.queue.submit(Some(encoder.finish()));
+        if let Some(frame) = frame_holder {
             self.queue.present(frame);
         }
 
-        if mode != 2 && capture_target.is_some() {
+        if capture_target.is_some() {
             if let Some(buffer) = self.capture_buffer.as_ref() {
                 CAPTURE_MAP.store(MAP_IDLE, Ordering::SeqCst);
                 buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
@@ -1014,61 +884,56 @@ impl WgpuRenderer {
         Ok(())
     }
 
-    /// Cria (uma vez) a textura/buffer de captura no tamanho atual da
-    /// superficie e devolve a view a usar como alvo da composicao.
+    /// Garante a textura+buffer de captura no tamanho pedido e devolve a view
+    /// usada como alvo da composicao.
+    ///
+    /// Devolve `None` quando a captura esta desligada, ja foi concluida ou    /// Garante a textura+buffer de captura no tamanho pedido e devolve a view
+    /// usada como alvo da composicao.
     ///
     /// Devolve `None` quando a captura esta desligada, ja foi concluida ou
-    /// esgotou as tentativas.
+    /// falhou.
     fn prepare_capture(&mut self) -> Option<wgpu::TextureView> {
-        // Single flight: so um frame em captura por vez (dois `map_async`
-        // simultaneos no mesmo buffer seriam erro de validacao).
         if self.capture_state != CaptureState::Requested {
             return None;
         }
         let size = (self.config.width.max(1), self.config.height.max(1));
-        if self.capture_view.is_none() || self.capture_size != size {
-            let (width, height) = size;
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("capture-target"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                // O mesmo formato da superficie: o pipeline de composicao foi
-                // criado para ele.
-                format: self.config.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bytes_per_row = u64::from(capture::padded_bytes_per_row(width));
-            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("capture-buffer"),
-                size: bytes_per_row * u64::from(height),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            // Diagnostico: o buffer recem-criado (sem copia nenhuma) mapeia?
-            MAP_PROBE2.store(MAP_IDLE, Ordering::SeqCst);
-            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                MAP_PROBE2.store(
-                    if result.is_ok() { MAP_OK } else { MAP_ERR },
-                    Ordering::SeqCst,
-                );
-            });
-            self.capture_texture = Some(texture);
-            self.capture_view = Some(view);
-            self.capture_buffer = Some(buffer);
-            self.capture_size = size;
-            self.capture_state = CaptureState::ProbePending;
-            return None;
-        }
+        self.ensure_capture_target(size.0, size.1);
         self.capture_view.clone()
+    }
+
+    /// Cria (ou recria, se o tamanho mudou) a textura e o buffer de captura.
+    fn ensure_capture_target(&mut self, width: u32, height: u32) {
+        if self.capture_view.is_some() && self.capture_size == (width, height) {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("capture-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // O mesmo formato da superficie: o pipeline de composicao foi
+            // criado para ele.
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bytes_per_row = u64::from(capture::padded_bytes_per_row(width));
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("capture-buffer"),
+            size: bytes_per_row * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        self.capture_texture = Some(texture);
+        self.capture_view = Some(view);
+        self.capture_buffer = Some(buffer);
+        self.capture_size = (width, height);
     }
 
     /// Enfileira `copy_texture_to_buffer` do frame capturado.
@@ -1112,20 +977,6 @@ impl WgpuRenderer {
     pub fn poll_capture(&mut self) -> Option<PixelStats> {
         if self.capture_state == CaptureState::Done {
             return self.capture_stats;
-        }
-        if self.capture_state == CaptureState::ProbePending {
-            match MAP_PROBE2.load(Ordering::SeqCst) {
-                MAP_OK => {
-                    if let Some(buffer) = self.capture_buffer.as_ref() {
-                        buffer.unmap();
-                    }
-                    // Probe ok: na proxima frame faz a copia de verdade.
-                    self.capture_state = CaptureState::Requested;
-                }
-                MAP_ERR => self.capture_state = CaptureState::Failed,
-                _ => {}
-            }
-            return None;
         }
         if self.capture_state != CaptureState::Pending {
             return None;
@@ -1185,25 +1036,6 @@ impl WgpuRenderer {
     /// Estado atual da leitura do frame composto (para o smoke test).
     pub fn capture_state(&self) -> CaptureState {
         self.capture_state
-    }
-
-    /// Resultado dos `mapAsync` de diagnostico, no formato
-    /// `init:ok big:error late:pending cap:error`.
-    pub fn map_probe(&self) -> String {
-        fn name(v: u8) -> &'static str {
-            match v {
-                MAP_OK => "ok",
-                MAP_ERR => "error",
-                _ => "pending",
-            }
-        }
-        format!(
-            "init:{} big:{} late:{} cap:{}",
-            name(MAP_PROBE.load(Ordering::SeqCst)),
-            name(MAP_PROBE3.load(Ordering::SeqCst)),
-            name(MAP_PROBE4.load(Ordering::SeqCst)),
-            name(MAP_PROBE2.load(Ordering::SeqCst)),
-        )
     }
 
     /// Grava os uniforms de todos os itens do frame em slots de 256 bytes.

@@ -64,6 +64,11 @@ pub struct RenderOptions {
     pub max_dynamic_lights: usize,
     /// Densidade de particulas (0.25 .. 2.0).
     pub particle_density: f32,
+    /// Renderiza sem swapchain (`?offscreen=1`): a composicao vai para uma
+    /// textura propria, lida de volta para a CPU. Serve para testes de fumaca
+    /// e capturas em navegadores headless (onde apresentar no canvas pode
+    /// derrubar o device). Implica `capture_frame`.
+    pub offscreen: bool,
     /// Le o frame composto de volta para a CPU (`?capture=1`) e publica o
     /// resumo em `globalThis.__POSTAL2_CAPTURE__`. Fica desligado por padrao
     /// (custa uma copia GPU->CPU por frame); usado pelos testes de fumaca.
@@ -88,6 +93,7 @@ impl RenderOptions {
             bloom_enabled: true,
             max_dynamic_lights: 8,
             particle_density: 1.0,
+            offscreen: false,
             capture_frame: false,
         }
     }
@@ -147,8 +153,8 @@ impl RenderOptions {
     /// Le as opcoes de uma query string de URL (`?quality=low&fov=100`).
     ///
     /// Chaves aceitas (case-insensitive): `res`/`internal_resolution_scale`,
-    /// `fov`, `vsync`, `quality`, `msaa`, `bloom`, `lights`, `particles` e
-    /// `capture`.
+    /// `fov`, `vsync`, `quality`, `msaa`, `bloom`, `lights`, `particles`,
+    /// `capture` e `offscreen`.
     /// Chaves desconhecidas sao ignoradas; o resultado sai validado por
     /// [`RenderOptions::clamped`].
     pub fn from_query(query: &str) -> Self {
@@ -200,6 +206,9 @@ impl RenderOptions {
                         out.particle_density = v;
                     }
                 }
+                "offscreen" | "headless" => {
+                    out.offscreen = value.is_empty() || parse_bool(&value);
+                }
                 "capture" | "capture_frame" | "screenshot" => {
                     // Chave sem valor (`?capture`) liga a captura.
                     out.capture_frame = value.is_empty() || parse_bool(&value);
@@ -214,6 +223,10 @@ impl RenderOptions {
             if !query_mentions(query, &["msaa", "antialias", "bloom", "res", "internal_resolution_scale", "resolution", "lights"]) {
                 out = preset;
             }
+        }
+        if out.offscreen {
+            // Offscreen so serve para ler pixels: implica captura.
+            out.capture_frame = true;
         }
         out.clamped()
     }
@@ -385,6 +398,17 @@ mod tests {
     }
 
     #[test]
+    fn offscreen_implies_capture() {
+        let o = RenderOptions::from_query("?offscreen=1");
+        assert!(o.offscreen);
+        assert!(o.capture_frame, "offscreen precisa ler os pixels");
+        assert!(!RenderOptions::from_query("").offscreen);
+        assert!(!RenderOptions::from_query("?offscreen=0").offscreen);
+        let o2 = RenderOptions::from_query("?headless");
+        assert!(o2.offscreen && o2.capture_frame);
+    }
+
+    #[test]
     fn capture_flag_is_opt_in() {
         assert!(!RenderOptions::from_query("").capture_frame);
         assert!(!RenderOptions::default_game().capture_frame);
@@ -480,6 +504,7 @@ mod tests {
             bloom_enabled: false,
             max_dynamic_lights: 4,
             particle_density: 0.5,
+            offscreen: false,
             capture_frame: false,
         };
         let text = opts.to_ini();

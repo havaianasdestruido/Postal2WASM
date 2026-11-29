@@ -116,84 +116,24 @@ jobs:
           <!doctype html><html><body style="margin:0;background:#000">
           <canvas id="canvas" style="width:100vw;height:100vh;display:block"></canvas>
           <script>
-          // EXPERIMENTO: root explicito de navigator.gpu + adapters no lado JS.
+          // Diagnosticos: erros de validacao do device aparecem no console
+          // (o wgpu nao chama `device.poll`, entao nao os reporta sozinho).
           try {
-            globalThis.__ADAPTERS__ = [];
-            globalThis.__GPU__ = navigator.gpu;
-            const origRequestAdapter = GPU.prototype.requestAdapter;
-            GPU.prototype.requestAdapter = function (...args) {
-              return origRequestAdapter.apply(this, args).then((adapter) => {
-                if (adapter) {
-                  globalThis.__ADAPTERS__.push(adapter);
-                  console.log('adapter root @' + Math.round(performance.now()) + 'ms');
-                }
-                return adapter;
-              });
-            };
-          } catch (e) {
-            console.error('patch requestAdapter falhou: ' + e);
-          }
-          // Diagnostico: erros de validacao do WebGPU nao sao reportados pelo
-          // wgpu se ele nao chamar `poll`; escutamos direto no device.
-          try {
-            const origRequestDevice = GPUAdapter.prototype.requestDevice;
-            let deviceSerial = 0;
+            const orig = GPUAdapter.prototype.requestDevice;
             GPUAdapter.prototype.requestDevice = function (...args) {
-              return origRequestDevice.apply(this, args).then((device) => {
-                device.__postal2Serial = ++deviceSerial;
-                // EXPERIMENTO: root explicito do device no lado JS.
-                globalThis.__DEVICES__ = globalThis.__DEVICES__ ?? [];
-                globalThis.__DEVICES__.push(device);
-                console.log(
-                  'device #' + device.__postal2Serial + ' criado @' +
-                    Math.round(performance.now()) + 'ms',
-                );
+              return orig.apply(this, args).then((device) => {
                 device.addEventListener('uncapturederror', (event) => {
                   console.error('WebGPU uncaptured: ' + event.error.message);
                 });
-                globalThis.__LOST__ = globalThis.__LOST__ ?? [];
                 device.lost.then((info) => {
+                  globalThis.__LOST__ = globalThis.__LOST__ ?? [];
                   globalThis.__LOST__.push(info.reason + ': ' + info.message);
-                  console.error(
-                    'device #' + device.__postal2Serial + ' perdido @Date.now()=' +
-                      Date.now() + ' (' + Math.round(performance.now()) + 'ms): ' +
-                      info.reason + ' ' + info.message,
-                  );
                 });
                 return device;
               });
             };
           } catch (e) {
             console.error('patch requestDevice falhou: ' + e);
-          }
-          // Diagnostico: quem chama device.destroy()?
-          try {
-            const origDestroy = GPUDevice.prototype.destroy;
-            GPUDevice.prototype.destroy = function () {
-              console.error('device.destroy() @' + Math.round(performance.now()) + 'ms: ' +
-                (new Error().stack || 'sem stack'));
-              return origDestroy.call(this);
-            };
-          } catch (e) {
-            console.error('patch destroy falhou: ' + e);
-          }
-          // Diagnostico: mostra o motivo real da rejeicao de mapAsync.
-          try {
-            const orig = GPUBuffer.prototype.mapAsync;
-            GPUBuffer.prototype.mapAsync = function (mode, offset, size) {
-              const promise = orig.call(this, mode, offset, size);
-              promise.catch((e) =>
-                console.error(
-                  'mapAsync rejeitado @' + Math.round(performance.now()) + 'ms: ' + e +
-                    ' (offset=' + offset + ', size=' + size +
-                    ', bufferSize=' + this.size + ', label=' + this.label +
-                    ', mapState=' + this.mapState + ')',
-                ),
-              );
-              return promise;
-            };
-          } catch (e) {
-            console.error('patch mapAsync falhou: ' + e);
           }
           </script>
           <script type="module">
@@ -210,98 +150,82 @@ jobs:
           import { chromium } from 'playwright';
 
           const base = 'http://127.0.0.1:8765/index.html';
+          const flags = [
+            '--enable-unsafe-webgpu',
+            '--enable-features=Vulkan,UseSkiaRenderer',
+            '--use-angle=vulkan',
+            '--use-vulkan=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--no-sandbox',
+          ];
 
-          // O device WebGPU e destruido no meio do loop em algumas
-          // configuracoes de flag; testamos tres conjuntos.
-          const flagSets = {
-            atual: [
-              '--enable-unsafe-webgpu',
-              '--enable-features=Vulkan,UseSkiaRenderer',
-              '--use-angle=vulkan',
-              '--use-vulkan=swiftshader',
-              '--enable-unsafe-swiftshader',
-              '--disable-vulkan-surface',
-              '--no-sandbox',
-            ],
-            com_surface: [
-              '--enable-unsafe-webgpu',
-              '--enable-features=Vulkan,UseSkiaRenderer',
-              '--use-angle=vulkan',
-              '--use-vulkan=swiftshader',
-              '--enable-unsafe-swiftshader',
-              '--no-sandbox',
-            ],
-            minimo: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--no-sandbox'],
-          };
+          const browser = await chromium.launch({ headless: true, args: flags });
+          const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+          const logs = [];
+          page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+          page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 
-          const waitGlobal = async (page, name, frames) => {
+          const read = (name) => page.evaluate((n) => globalThis[n] ?? null, name);
+
+          // Carrega uma configuracao e espera o loop rodar. Com `offscreen=1`
+          // o renderer nao usa swapchain e o proprio Rust le os pixels do frame
+          // composto (`__POSTAL2_CAPTURE__`).
+          const run = async (query, { frames = 30, expectCapture = true } = {}) => {
+            await page.goto(`${base}?${query}`);
             let metrics = null;
-            let stats = null;
+            let capture = null;
             for (let i = 0; i < 30; i++) {
               await page.waitForTimeout(500);
-              metrics = await page.evaluate((n) => globalThis[n] ?? null, '__POSTAL2_METRICS__');
-              stats = await page.evaluate((n) => globalThis[n] ?? null, '__POSTAL2_CAPTURE__');
-              if (metrics && metrics.frames > frames && stats) break;
+              metrics = await read('__POSTAL2_METRICS__');
+              capture = await read('__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
             }
-            return { metrics, capture: stats };
+            return { metrics, capture, lost: await page.evaluate(() => globalThis.__LOST__ ?? []) };
           };
 
-          const runFlags = async (flags) => {
-            const browser = await chromium.launch({ headless: true, args: flags });
-            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-            const logs = [];
-            page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-            page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-            const result = await page
-              .goto(`${base}?capture=1&debug`)
-              .then(() => waitGlobal(page, '__POSTAL2_CAPTURE__', 30))
-              .catch((e) => ({ error: String(e) }));
-            const lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
-            await browser.close();
-            return {
-              ...result,
-              lostDevices: lost,
-              issues: logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 12),
+          const rendered = (r) =>
+            !!r.capture &&
+            r.capture.rendered === true &&
+            r.capture.meanLuma >= 3 &&
+            r.capture.distinctColors >= 6;
+
+          const results = {};
+          results.default = await run('offscreen=1&debug');
+          await page.setViewportSize({ width: 1024, height: 640 });
+          results.resized = await run('offscreen=1');
+          await page.setViewportSize({ width: 800, height: 600 });
+          results.low = await run('offscreen=1&quality=low');
+          results.supersampled = await run('offscreen=1&res=2&fov=110&msaa=4&bloom=1');
+          // Caminho com swapchain: em Chromium headless + SwiftShader o device
+          // e derrubado ao apresentar no canvas, entao aqui so conferimos que o
+          // loop de frames avanca.
+          results.com_canvas = await run('debug', { expectCapture: false });
+
+          const summary = {};
+          for (const [k, r] of Object.entries(results)) {
+            summary[k] = {
+              frames: r.metrics ? r.metrics.frames : null,
+              size: r.metrics ? `${r.metrics.width}x${r.metrics.height}` : null,
+              lit: r.capture ? r.capture.meanLuma : null,
+              colors: r.capture ? r.capture.distinctColors : null,
+              rendered: r.capture ? r.capture.rendered : null,
+              lost: r.lost,
             };
-          };
-
-          const matrix = {};
-          for (const [name, flags] of Object.entries(flagSets)) {
-            matrix[name] = await runFlags(flags);
           }
-          console.log(JSON.stringify({ matrix }, null, 2));
+          const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 15);
+          console.log(JSON.stringify({ summary, issues }, null, 2));
+          await browser.close();
 
-          // Bisseccao do loop: em que passo o device morre?
-          const modes = {};
-          for (const [name, mode] of Object.entries({
-            normal: 0,
-            sem_present: 1,
-            sem_submit: 2,
-            sem_render: 3,
-            so_surface: 4,
-            com_uniforms: 5,
-            sem_captura: 6,
-          })) {
-            const browser = await chromium.launch({ headless: true, args: flagSets.atual });
-            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-            await page.addInitScript((m) => {
-              globalThis.__POSTAL2_RENDER_MODE__ = m;
-            }, mode);
-            await page.goto(`${base}?capture=1`);
-            await page.waitForTimeout(4000);
-            const lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
-            const metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
-            await browser.close();
-            modes[name] = { lost, frames: metrics ? metrics.frames : null };
+          const failures = [];
+          for (const k of ['default', 'resized', 'low', 'supersampled']) {
+            if (!results[k].metrics || results[k].metrics.frames <= 10) failures.push(`${k}:loop`);
+            else if (!rendered(results[k])) failures.push(`${k}:pixels`);
           }
-          console.log(JSON.stringify({ modes }, null, 2));
-
-          const flaky = [];
-          for (const [name, r] of Object.entries(matrix)) {
-            if (!r.capture || r.capture.rendered !== true) flaky.push(name);
+          if (!results.com_canvas.metrics || results.com_canvas.metrics.frames <= 10) {
+            failures.push('com_canvas:loop');
           }
-          if (flaky.length) console.log('SMOKE_FAILURES=' + flaky.join(','));
-          process.exit(flaky.length ? 1 : 0);
+          if (failures.length) console.log('SMOKE_FAILURES=' + failures.join(','));
+          process.exit(failures.length ? 1 : 0);
           JS
           cd /tmp/smoke
           npm init -y > /dev/null 2>&1
