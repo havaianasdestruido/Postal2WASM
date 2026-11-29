@@ -56,6 +56,17 @@ const MAP_ERR: u8 = 2;
 /// exige que o offset seja multiplo de `min_uniform_buffer_offset_alignment`
 /// (256 e o valor garantido) e o bloco de material usa 128 bytes.
 const UNIFORM_STRIDE: u64 = 256;
+/// TEMPORARIO: modo de renderizacao para bisseccao no CI.
+/// `globalThis.__POSTAL2_RENDER_MODE__`: `""`/0 = normal, 1 = sem present,
+/// 2 = sem submit, 3 = sem desenhar nada.
+fn debug_render_mode() -> u8 {
+    let Ok(value) = js_sys::Reflect::get(&js_sys::global(), &"__POSTAL2_RENDER_MODE__".into())
+    else {
+        return 0;
+    };
+    value.as_f64().map(|v| v as u8).unwrap_or(0)
+}
+
 /// Frames que a leitura GPU->CPU pode levar antes de desistir (evita ficar
 /// esperando para sempre se o `map_async` nunca resolver).
 const MAX_CAPTURE_WAIT_FRAMES: u32 = 300;
@@ -640,6 +651,11 @@ impl WgpuRenderer {
 
     /// Renderiza um frame da cena.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time_s: f32) -> Result<(), String> {
+        let mode = debug_render_mode();
+        if mode == 3 {
+            return Ok(());
+        }
+
         // Diagnostico 4: um buffer pequeno mapeado no meio do loop confirma se
         // a leitura continua funcionando depois do `init`.
         self.frames_seen = self.frames_seen.saturating_add(1);
@@ -957,10 +973,14 @@ impl WgpuRenderer {
             self.encode_capture_copy(&mut encoder);
         }
 
-        self.queue.submit(Some(encoder.finish()));
-        self.queue.present(frame);
+        if mode != 2 {
+            self.queue.submit(Some(encoder.finish()));
+        }
+        if mode == 0 {
+            self.queue.present(frame);
+        }
 
-        if capture_target.is_some() {
+        if mode != 2 && capture_target.is_some() {
             if let Some(buffer) = self.capture_buffer.as_ref() {
                 CAPTURE_MAP.store(MAP_IDLE, Ordering::SeqCst);
                 buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {

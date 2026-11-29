@@ -271,6 +271,23 @@ jobs:
           }
           console.log(JSON.stringify({ matrix }, null, 2));
 
+          // Bisseccao do loop: em que passo o device morre?
+          const modes = {};
+          for (const [name, mode] of Object.entries({ normal: 0, sem_present: 1, sem_submit: 2, sem_render: 3 })) {
+            const browser = await chromium.launch({ headless: true, args: flagSets.atual });
+            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+            await page.addInitScript((m) => {
+              globalThis.__POSTAL2_RENDER_MODE__ = m;
+            }, mode);
+            await page.goto(`${base}?capture=1`);
+            await page.waitForTimeout(4000);
+            const lost = await page.evaluate(() => globalThis.__LOST__ ?? []);
+            const metrics = await page.evaluate(() => globalThis.__POSTAL2_METRICS__ ?? null);
+            await browser.close();
+            modes[name] = { lost, frames: metrics ? metrics.frames : null };
+          }
+          console.log(JSON.stringify({ modes }, null, 2));
+
           const flaky = [];
           for (const [name, r] of Object.entries(matrix)) {
             if (!r.capture || r.capture.rendered !== true) flaky.push(name);
