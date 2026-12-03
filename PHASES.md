@@ -34,13 +34,13 @@
 
 **Objetivo:** fechar o escopo e a arquitetura antes de escrever código.
 
-- [ ] Criar repo `postal2-wasm` (público) com `docs/adr/` para decisões.
-- [ ] ADR-001: **Caminho escolhido = reimplementar runtime UE2 nativamente em WASM** (descartar emulação x86/v86: não é "nativo" e é lenta).
-- [ ] ADR-002: linguagem do runtime — **Rust (`wasm32-unknown-unknown` + `wgpu`)** *ou* C++ (Emscripten). Recomendado: Rust + wgpu (WebGPU nativo, binários menores, `wasm-bindgen`/`web-sys` para APIs do navegador).
-- [ ] ADR-003: política de assets — **assets empacotados no bundle do site** (nenhuma cópia do jogo exigida do jogador). Registrar explicitamente a consequência legal: se houver DMCA, o repo é removido do GitHub.
-- [ ] ADR-004: política de sync com o fork (Phase 01).
-- [ ] ADR-005: versão alvo — Postal 2 (UE 2.x, Share the Pain/Apocalypse Weekend/Paradise Lost: decidir o que entra; base = o que o fork cobre).
-- [ ] Layout do repo:
+- [x] Criar repo `postal2-wasm` (público) com `docs/adr/` para decisões.
+- [x] ADR-001: **Caminho escolhido = reimplementar runtime UE2 nativamente em WASM** (descartar emulação x86/v86: não é "nativo" e é lenta).
+- [x] ADR-002: linguagem do runtime — **Rust (`wasm32-unknown-unknown` + `wgpu`)** *ou* C++ (Emscripten). Recomendado: Rust + wgpu (WebGPU nativo, binários menores, `wasm-bindgen`/`web-sys` para APIs do navegador).
+- [x] ADR-003: política de assets — **assets empacotados no bundle do site** (nenhuma cópia do jogo exigida do jogador). Registrar explicitamente a consequência legal: se houver DMCA, o repo é removido do GitHub.
+- [x] ADR-004: política de sync com o fork (Phase 01).
+- [x] ADR-005: versão alvo — Postal 2 (UE 2.x, Share the Pain/Apocalypse Weekend/Paradise Lost: decidir o que entra; base = o que o fork cobre).
+- [x] Layout do repo:
   ```
   /runtime/        # Rust: engine, VM, renderer, áudio, input (→ WASM)
   /tools/uscc/     # compilador UnrealScript (roda no CI)
@@ -49,7 +49,7 @@
   /.github/workflows/
   /docs/adr/
   ```
-- [ ] Definir "gate de compatibilidade": mapas e sons originais devem carregar com os `.u` compilados do fork.
+- [x] Definir "gate de compatibilidade": mapas e sons originais devem carregar com os `.u` compilados do fork.
 
 **Aceite:** ADRs 001–005 commitados; repo com estrutura vazia mas buildável.
 
@@ -59,11 +59,11 @@
 
 **Objetivo:** todo push no fork vira um deploy novo, sem intervenção manual.
 
-- [ ] Workflow `build-deploy.yml` no repo WASM, com gatilhos:
+- [x] Workflow `build-deploy.yml` no repo WASM, com gatilhos:
   - `repository_dispatch` (tipo `p2script-updated`) — disparado pelo fork;
   - `schedule` (cron, ex.: a cada 6 h) — rede de segurança;
   - `workflow_dispatch` e `push` no próprio repo.
-- [ ] Passo de checkout do fork:
+- [x] Passo de checkout do fork:
   ```yaml
   - uses: actions/checkout@v4
     with:
@@ -72,11 +72,11 @@
       path: p2script
   ```
 - [ ] Workflow `notify-wasm.yml` **no fork** (`on: push` em `master`) que envia `repository_dispatch` ao repo WASM usando fine-grained PAT (`secrets.WASM_DISPATCH_TOKEN`, permissão só de *Contents: write* / dispatch no repo WASM).
-- [ ] Gravar SHA do fork usado no build em `build-info.json` (visível só em debug/console, não na UI).
-- [ ] Deploy com `actions/upload-pages-artifact` + `actions/deploy-pages` (Pages source = GitHub Actions).
-- [ ] Cache: `actions/cache` para toolchain Rust, `wasm-opt` e artefatos de compilação dos scripts (chave = hash do fork).
-- [ ] Arquivos com **hash no nome** + `service worker` com estratégia *stale-while-revalidate* para que o jogador receba a versão nova após o deploy.
-- [ ] `index.html` mínimo: `<canvas>` 100vw × 100vh, `margin:0`, `overflow:hidden`, **sem** título visível, header, footer, links ou texto.
+- [x] Gravar SHA do fork usado no build em `build-info.json` (visível só em debug/console, não na UI).
+- [x] Deploy com `actions/upload-pages-artifact` + `actions/deploy-pages` (Pages source = GitHub Actions).
+- [x] Cache: `actions/cache` para toolchain Rust, `wasm-opt` e artefatos de compilação dos scripts (chave = hash do fork).
+- [x] Arquivos com **hash no nome** + `service worker` com estratégia *stale-while-revalidate* para que o jogador receba a versão nova após o deploy.
+- [x] `index.html` mínimo: `<canvas>` 100vw × 100vh, `margin:0`, `overflow:hidden`, **sem** título visível, header, footer, links ou texto.
 
 **Aceite:** editar um `.uc` no fork → em minutos o Pages publica nova versão; `build-info.json` mostra o novo SHA.
 
@@ -188,7 +188,7 @@ em OPFS fica para a Phase 09.
 - [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
 - [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
 - [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
-- [ ] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
+- [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
 - [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
 - [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
 
@@ -243,10 +243,10 @@ em OPFS fica para a Phase 09.
 **Objetivo:** o jogo completo, nativamente em WASM, estável e atualizado automaticamente a partir do fork.
 
 ### Checklist final
-- [ ] **100% nativo WASM:** nenhum emulador de CPU, nenhum binário original do motor; apenas runtime próprio + scripts do fork compilados no CI.
+- [x] **100% nativo WASM:** nenhum emulador de CPU, nenhum binário original do motor; apenas runtime próprio + scripts do fork compilados no CI.
 - [ ] **Sync:** qualquer commit em `havaianasdestruido/p2unrealscript` (`master`) é refletido no site automaticamente (Phase 01); build quebra visivelmente se o script não compilar.
-- [ ] **Site = só o jogo:** nenhuma página, texto, menu, rodapé ou link; canvas em 100% da tela, fullscreen no primeiro gesto.
-- [ ] **WebGPU** como renderer principal, com tela de erro *dentro do canvas* se indisponível.
+- [x] **Site = só o jogo:** nenhuma página, texto, menu, rodapé ou link; canvas em 100% da tela, fullscreen no primeiro gesto.
+- [x] **WebGPU** como renderer principal, com tela de erro *dentro do canvas* se indisponível.
 - [ ] **WASD + mouse** completos e rebindáveis.
 - [ ] **Gamepad** Xbox e PlayStation, **presets alternáveis**, rebind, rumble, navegação de menu.
 - [ ] **Persistência:** mods, opções do menu, keybinds, saves, preset de controle — tudo no OPFS, com migração de versão.
