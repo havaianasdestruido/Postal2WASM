@@ -3,42 +3,8 @@
 [1m[92m      Adding[0m console_error_panic_hook v0.1.6 [1m[33m(available: v0.1.7)[0m
 [1m[92m      Adding[0m wgpu v30.0.2 [1m[33m(available: v31.0.1)[0m
 [1m[92m    Checking[0m postal2-runtime v0.0.0 (/home/runner/work/Postal2WASM/Postal2WASM/runtime)
-src/audio/bridge.rs:620:59: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
-src/audio/bridge.rs:30:5: [1m[33mwarning[0m: unused import: `crate::package::PackageError`
-src/player/movement.rs:18:24: [1m[33mwarning[0m: unused import: `get_axes`
-src/player/session.rs:26:5: [1m[33mwarning[0m: unused import: `crate::audio::mixer::AudioCategory`
-src/player/session.rs:29:41: [1m[33mwarning[0m: unused imports: `FireMode` and `ray_aabb`
-src/audio/bridge.rs:727:29: [1m[91merror[E0308][0m: mismatched types: expected `Option<OggInfo>`, found `Option<(u32, u16, f32)>`
-src/audio/bridge.rs:731:26: [1m[91merror[E0609][0m: no field `0` on type `OggInfo`: unknown field
-src/audio/bridge.rs:732:26: [1m[91merror[E0609][0m: no field `1` on type `OggInfo`: unknown field
-src/audio/bridge.rs:733:26: [1m[91merror[E0609][0m: no field `2` on type `OggInfo`: unknown field
-src/audio/codec.rs:625:36: [1m[91merror[E0600][0m: cannot apply unary operator `-` to type `[u8; 2]`: cannot apply unary operator `-`
-src/audio/codec.rs:677:36: [1m[91merror[E0600][0m: cannot apply unary operator `-` to type `[u8; 2]`: cannot apply unary operator `-`
-src/audio/mixer.rs:295:47: [1m[91merror[E0308][0m: mismatched types: expected `[f32; 3]`, found `&[f32; 3]`
-src/audio/mixer.rs:297:36: [1m[91merror[E0308][0m: mismatched types: expected `bool`, found `&bool`
-src/audio/mixer.rs:678:65: [1m[91merror[E0308][0m: mismatched types: expected `[f32; 3]`, found `&[f32; 3]`
+src/audio/bridge.rs:779:10: [1m[91merror[E0063][0m: missing field `crc_errors` in initializer of `OggInfo`: missing `crc_errors`
 src/loop/clock.rs:229:30: [1m[91merror[E0308][0m: mismatched types: expected `f32`, found `f64`
-src/input/browser.rs:407:54: [1m[91merror[E0433][0m: cannot find type `InputInputKey` in this scope: use of undeclared type `InputInputKey`
-src/player/session.rs:738:15: [1m[91merror[E0277][0m: the trait bound `ProcessedInput: Default` is not satisfied: the trait `Default` is not implemented for `ProcessedInput`
-src/player/session.rs:765:15: [1m[91merror[E0277][0m: the trait bound `ProcessedInput: Default` is not satisfied: the trait `Default` is not implemented for `ProcessedInput`
-src/player/session.rs:784:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:803:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:820:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:834:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:861:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:888:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:898:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/player/session.rs:928:58: [1m[91merror[E0599][0m: no associated function or constant named `default` found for struct `ProcessedInput` in the current scope: associated function or constant not found in `ProcessedInput`
-src/vm/natives.rs:1313:52: [1m[91merror[E0308][0m: mismatched types: expected `[f32; 3]`, found `(f32, f32, f32)`
-src/vm/natives.rs:2525:48: [1m[91merror[E0308][0m: mismatched types: expected `[f32; 3]`, found `(f32, f32, f32)`
-src/input/inject.rs:401:25: [1m[91merror[E0502][0m: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
-src/input/inject.rs:413:25: [1m[91merror[E0502][0m: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
-src/input/inject.rs:425:25: [1m[91merror[E0502][0m: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
-src/input/inject.rs:437:25: [1m[91merror[E0502][0m: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
-src/player/session.rs:317:9: [1m[91merror[E0596][0m: cannot borrow `audio` as mutable, as it is not declared as mutable: not mutable
-src/player/shooting.rs:309:13: [1m[33mwarning[0m: unused variable: `y`: help: if this is intentional, prefix it with an underscore: `_y`
-[1m[33mwarning[0m: `postal2-runtime` (lib) generated 5 warnings (1 duplicate)
-[1m[91merror[0m: could not compile `postal2-runtime` (lib) due to 16 previous errors; 5 warnings emitted
+[1m[91merror[0m: could not compile `postal2-runtime` (lib) due to 2 previous errors
 [1m[33mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[33mwarning[0m: `postal2-runtime` (lib test) generated 5 warnings (4 duplicates)
-[1m[91merror[0m: could not compile `postal2-runtime` (lib test) due to 29 previous errors; 5 warnings emitted
+[1m[91merror[0m: could not compile `postal2-runtime` (lib test) due to 2 previous errors
