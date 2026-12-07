@@ -141,6 +141,7 @@ pub mod ik {
 }
 
 /// Traduz o nome curto da tecla em `[Engine.Input]` (sem prefixo `IK_`) a partir do codigo `EInputKey`.
+#[allow(non_upper_case_globals)]
 pub fn einput_key_name(code: u8) -> &'static str {
     use ik::*;
     match code {
@@ -288,6 +289,7 @@ pub fn name_to_einput_key(raw: &str) -> u8 {
 /// Nota: em `[Engine.Input]` do Postal 2 os bindings padrao usam `Shift` (`0x10`), `Ctrl` (`0x11`) e
 /// `Alt` (`0x12`), entao `ShiftLeft`/`ShiftRight` mapeiam para `IK_Shift` e `ControlLeft`/`ControlRight`
 /// mapeiam para `IK_Ctrl`.
+#[allow(non_upper_case_globals)]
 pub fn dom_code_to_einput_key(code: &str) -> u8 {
     use ik::*;
     match code {
@@ -857,12 +859,16 @@ impl UeInputSubsystem {
                 continue;
             }
 
-            // Expande alias se o comando inteiro casar com um alias registrado.
-            let lower = part.to_ascii_lowercase();
-            if let Some(expanded) = self.aliases.get(&lower).cloned() {
-                if !expanded.eq_ignore_ascii_case(part) {
-                    self.execute_binding_line(&expanded, pressed, depth + 1);
-                    continue;
+            // Expande alias apenas na primeira passagem (`depth == 0`): no UE2, aliases como
+            // `Jump` -> `"Jump | Axis aUp Speed=+300.0"` ou `Fire` -> `"Button bFire | Fire"`
+            // contem o proprio nome do comando como um de seus sub-tokens!
+            if depth == 0 {
+                let lower = part.to_ascii_lowercase();
+                if let Some(expanded) = self.aliases.get(&lower).cloned() {
+                    if !expanded.eq_ignore_ascii_case(part) {
+                        self.execute_binding_line(&expanded, pressed, depth + 1);
+                        continue;
+                    }
                 }
             }
 
@@ -962,11 +968,13 @@ impl UeInputSubsystem {
             if part.is_empty() || strip_prefix_ci(part, "OnRelease ").is_some() {
                 continue;
             }
-            let lower = part.to_ascii_lowercase();
-            if let Some(expanded) = self.aliases.get(&lower).cloned() {
-                if !expanded.eq_ignore_ascii_case(part) {
-                    self.accumulate_axis_terms(&expanded, depth + 1);
-                    continue;
+            if depth == 0 {
+                let lower = part.to_ascii_lowercase();
+                if let Some(expanded) = self.aliases.get(&lower).cloned() {
+                    if !expanded.eq_ignore_ascii_case(part) {
+                        self.accumulate_axis_terms(&expanded, depth + 1);
+                        continue;
+                    }
                 }
             }
             if let Some(rest) = strip_prefix_ci(part, "Axis ") {
@@ -1203,10 +1211,9 @@ pub fn try_acquire_keyboard_lock(window: &web_sys::Window) -> bool {
     if let Ok(promise_val) = lock_fn.call1(&kb, &codes) {
         if let Ok(promise) = promise_val.dyn_into::<js_sys::Promise>() {
             // Silencia possiveis rejections quando fora de top-level fullscreen (ex.: iframe).
-            let noop = wasm_bindgen::closure::Closure::once_into_js(|_: JsValue| {});
-            if let Ok(catch_fn) = noop.dyn_into::<js_sys::Function>() {
-                let _ = promise.catch(&catch_fn);
-            }
+            let noop = wasm_bindgen::closure::Closure::<dyn FnMut(JsValue)>::new(|_: JsValue| {});
+            let _ = promise.catch(&noop);
+            noop.forget();
         }
         return true;
     }

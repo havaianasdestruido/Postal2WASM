@@ -13,6 +13,8 @@
 //!    categoria. Alem disso, quando um `.ogg` Vorbis comprimido real e carregado, chama
 //!    `BaseAudioContext::decode_audio_data` e transfere o PCM decodificado para o `AudioWorklet`!
 
+#![allow(deprecated)]
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
