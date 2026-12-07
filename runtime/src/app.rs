@@ -12,7 +12,12 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Event, EventTarget, HtmlCanvasElement, Window};
 
+use crate::audio::webaudio::WebAudioBackend;
+use crate::browser_input::{BrowserInput, InputDiagnostics};
+use crate::input::{MouseConfig, PlayerInputFrame, UserBindings};
+use crate::loop_timing::{FixedStep, GameClock};
 use crate::metrics::{FrameMetrics, FrameReport};
+use crate::player::{PawnPhysics, PlayerMotion, PlayerState};
 use crate::renderer::camera::Camera;
 use crate::renderer::canvas2d::{Canvas, TextAlign};
 use crate::renderer::gpu::{self, WgpuRenderer};
@@ -151,6 +156,32 @@ struct State {
     hud_fps: f32,
     hud_ms: f32,
 
+    // ---- Fase 07: input, fisica do jogador, loop fixo e audio ----
+    /// Bindings do `User.ini` (`[Engine.Input]`) + defaults da Phase 07.
+    bindings: UserBindings,
+    /// Sensibilidade/inversao do mouse (Pointer Lock + `movementX/Y`).
+    mouse_config: MouseConfig,
+    /// Captura de teclado/mouse do navegador (listeners + Keyboard Lock).
+    browser_input: Option<BrowserInput>,
+    /// Fonte de eventos (`RawInput`) compartilhada com os listeners.
+    input_shared: Option<Rc<RefCell<crate::browser_input::InputShared>>>,
+    /// Fonte do ultimo frame ja consumido por `translate_frame`.
+    pending_shots: u32,
+    /// Fisica do jogador (WASD + pulo + colisao).
+    motion: PlayerMotion,
+    /// Acumulador de ticks fixos (60 Hz) + interpolacao do render.
+    fixed_step: FixedStep,
+    /// Relogio de jogo com pausa (aba oculta).
+    clock: GameClock,
+    /// Backend Web Audio (ausente se o navegador bloquear o `AudioContext`).
+    audio: Option<WebAudioBackend>,
+    /// Mixer puro (vozes 3D, pools por categoria, reverb de zona).
+    mixer: crate::audio::AudioEngine,
+    /// Frame de entrada consumido pelo proximo `simulate`.
+    pending_frame: PlayerInputFrame,
+    /// Diagnostico de entrada exibido no HUD de debug.
+    input_diag: InputDiagnostics,
+
     /// Closures de eventos — mantidos vivos aqui.
     listeners: Vec<Closure<dyn FnMut(Event)>>,
     /// Nunca lido: o valor existe so para manter vivo o `ResizeObserver` e o
@@ -182,6 +213,43 @@ impl State {
         let mut camera = Camera::new(spawn, rotation);
         camera.fov_deg = opts.fov_deg;
 
+        // Bindings da Phase 07: `[Engine.Input]` do `User.ini` + defaults.
+        let mut bindings = UserBindings::new();
+        bindings.apply_phase07_defaults();
+        let mouse_config = MouseConfig::default();
+
+        // Fisica: chao da cena de demonstracao + spawn na camera.
+        let physics = PawnPhysics::default();
+        let mut motion = PlayerMotion::new(physics);
+        motion.add_box(crate::player::CollisionBox::floor(0.0));
+        let feet = [spawn[0], spawn[1], spawn[2] - physics.eye_height];
+        motion.current = PlayerState::spawn(feet, rotation);
+        motion.previous = motion.current;
+
+        // Audio: criado no boot; se o navegador bloquear (autoplay), o jogo
+        // segue mudo e o motivo aparece no HUD de debug.
+        let audio = match WebAudioBackend::new(None) {
+            Ok(backend) => {
+                backend.apply_settings(&crate::audio::MixerSettings::default());
+                if debug {
+                    web_sys::console::log_1(
+                        &format!(
+                            "[Postal2WASM] audio: {} ({} Hz, worklet={})",
+                            backend.state(),
+                            backend.sample_rate(),
+                            backend.worklet_ready()
+                        )
+                        .into(),
+                    );
+                }
+                Some(backend)
+            }
+            Err(e) => {
+                web_sys::console::log_1(&format!("[Postal2WASM] audio mudo: {e}").into());
+                None
+            }
+        };
+
         Self {
             window,
             document,
@@ -204,6 +272,18 @@ impl State {
             elapsed: 0.0,
             hud_fps: 0.0,
             hud_ms: 0.0,
+            bindings,
+            mouse_config,
+            browser_input: None,
+            input_shared: None,
+            pending_shots: 0,
+            motion,
+            fixed_step: FixedStep::at_60hz(),
+            clock: GameClock::new(),
+            audio,
+            input_diag: InputDiagnostics::default(),
+            mixer: crate::audio::AudioEngine::new(),
+            pending_frame: PlayerInputFrame::default(),
             listeners: Vec::new(),
             resize_observer: None,
             dpr_registrations: Vec::new(),
@@ -213,6 +293,12 @@ impl State {
     /// Primeiro gesto (clique/tecla/botao de gamepad): entra em fullscreen.
     /// O Pointer Lock e pedido no `fullscreenchange` em seguida.
     fn on_gesture(&mut self) {
+        // Politica de autoplay: o `AudioContext` so sai de "suspended" depois
+        // de um gesto do usuario.
+        if let Some(audio) = self.audio.as_mut() {
+            audio.resume();
+            audio.try_create_worklet_node();
+        }
         if self.document.fullscreen_element().is_some() {
             return;
         }
@@ -234,7 +320,18 @@ impl State {
             return;
         }
         self.pointer_lock_retries += 1;
-        self.canvas.request_pointer_lock();
+        // Pede o lock com `unadjustedMovement` (movimento cru) quando o
+        // navegador suporta; cai para a chamada classica automaticamente.
+        match self.browser_input.as_mut() {
+            Some(bi) => {
+                let canvas = self.canvas.clone();
+                bi.request_pointer_lock(&canvas);
+                if self.document.fullscreen_element().is_some() {
+                    bi.request_keyboard_lock();
+                }
+            }
+            None => self.canvas.request_pointer_lock(),
+        }
     }
 
     /// `fullscreenchange`/`pointerlockchange`: (re)entra no Pointer Lock
@@ -253,6 +350,9 @@ impl State {
 
     /// Tecla pressionada/solta (movimento da camera).
     fn on_key(&mut self, code: &str, pressed: bool) {
+        // Fase 07: as teclas do jogo vem do `BrowserInput` (Key codes), nao
+        // daqui; este caminho so alimenta a camera de depuracao antiga e os
+        // atalhos de desenvolvimento.
         if self.input.apply_key(code, pressed) {
             return;
         }
@@ -260,6 +360,14 @@ impl State {
             // Recarrega a cena de demonstracao (util para depurar).
             self.scene = Scene::demo();
             self.hud_base = self.scene.canvas.clone();
+            self.motion.reset_level(
+                vec![crate::player::CollisionBox::floor(0.0)],
+                self.motion.current,
+            );
+        }
+        if pressed && code == "Escape" {
+            // `Esc` sai do Pointer Lock e volta o mouse para o menu.
+            self.document.exit_pointer_lock();
         }
     }
 
@@ -340,6 +448,46 @@ impl State {
             [0.4, 1.0, 0.4, 1.0],
             TextAlign::Left,
         );
+        let view = self.motion.current.view;
+        let speed = self.motion.current.speed_2d();
+        self.scene.canvas.draw_text(
+            12.0,
+            160.0,
+            &format!("TICK {} ALPHA {:.2}", self.fixed_step.steps(), self.fixed_step.alpha()),
+            1.0,
+            [0.9, 0.9, 0.6, 1.0],
+            TextAlign::Left,
+        );
+        self.scene.canvas.draw_text(
+            12.0,
+            180.0,
+            &format!(
+                "YAW {} PITCH {} SPD {:.0} AIR {} SHOTS {}",
+                view.1,
+                if view.0 > 32768 { view.0 - 65536 } else { view.0 },
+                speed,
+                !self.motion.current.grounded,
+                self.motion.shots
+            ),
+            1.0,
+            [0.9, 0.9, 0.6, 1.0],
+            TextAlign::Left,
+        );
+        self.scene.canvas.draw_text(
+            12.0,
+            200.0,
+            &format!(
+                "AUDIO {} voices={} voices_aud={} key={} raw={}",
+                self.audio.as_ref().map(|a| a.state()).unwrap_or("off"),
+                self.mixer.voices().len(),
+                self.audio.as_ref().map(|a| a.ready_buffers()).unwrap_or(0),
+                self.input_diag.last_key,
+                self.input_diag.raw_mouse,
+            ),
+            1.0,
+            [0.7, 0.85, 1.0, 1.0],
+            TextAlign::Left,
+        );
         self.scene.canvas.draw_text(
             12.0,
             140.0,
@@ -350,14 +498,83 @@ impl State {
         );
     }
 
+    /// Consome os eventos acumulados desde o ultimo frame e traduz nos eixos
+    /// do `PlayerInput` (`aBaseY`, `aStrafe`, `aMouseX/Y`) + execs de borda.
+    fn take_input_frame(&mut self) -> PlayerInputFrame {
+        let Some(shared) = self.input_shared.clone() else {
+            return PlayerInputFrame::default();
+        };
+        let mut s = shared.borrow_mut();
+        let frame = crate::input::translate_frame(&s.raw, &self.bindings, &self.mouse_config);
+        // O mouse so conta com o Pointer Lock ativo: sem lock o `mousemove`
+        // nao tem `movementX/Y` util e o jogador nao deve girar ao clicar no
+        // menu.
+        if self.document.pointer_lock_element().is_none() {
+            // Mantem teclas/ações, zera so o olhar.
+            let mut f = frame;
+            f.mouse_x = 0.0;
+            f.mouse_y = 0.0;
+            s.raw.end_frame();
+            return f;
+        }
+        s.raw.end_frame();
+        frame
+    }
+
+    /// Passo fixo da simulacao (60 Hz): fisica do jogador + audio.
+    ///
+    /// `dt` e sempre `fixed_step.dt()` — nunca o delta do frame — o que
+    /// garante que a simulacao nao dependa da taxa de quadros (sem
+    /// dessincronia de tick).
+    fn simulate(&mut self, dt: f32) {
+        let frame = std::mem::take(&mut self.pending_frame);
+        self.motion.step(dt, &frame);
+        // Audio: uma passada de mixagem por tick, com o listener na camera.
+        let listener = crate::audio::Listener::from_camera(
+            self.motion.interpolated_eye(1.0),
+            self.motion.current.view,
+        );
+        if let Some(audio) = self.audio.as_mut() {
+            audio.set_listener(&listener);
+        }
+        // Disparos: uma voz de tiro por borda (prova o caminho de SFX 3D).
+        for _ in 0..self.pending_shots.min(4) {
+            self.play_test_shot();
+        }
+        self.pending_shots = 0;
+    }
+
+    /// Toca a voz de tiro (asset sintetico enquanto o mapa real nao carrega).
+    ///
+    /// Prova o caminho completo de SFX: `Voice` 3D -> mixer (prioridade,
+    /// distancia, pan) -> snapshot -> `AudioParam`s do grafo Web Audio.
+    fn play_test_shot(&mut self) {
+        let listener = crate::audio::Listener::from_camera(
+            self.motion.current.eye(&self.motion.physics),
+            self.motion.current.view,
+        );
+        self.mixer.play(
+            crate::audio::Voice::new(
+                self.mixer.next_voice_hint(),
+                "Weapons/Shotgun.uax",
+                crate::audio::AudioCategory::Sfx,
+            )
+            .at(
+                listener.position[0],
+                listener.position[1],
+                listener.position[2],
+            )
+            .with_radius(1500.0),
+        );
+    }
+
     fn on_frame(&mut self, now_ms: f64) {
         let dt = match self.last_time_ms {
             Some(prev) if now_ms > prev => (now_ms - prev) * 0.001,
             _ => 0.0,
         };
         self.last_time_ms = Some(now_ms);
-        let dt_f = dt.min(0.1) as f32;
-        self.elapsed += dt_f;
+        self.elapsed += dt.min(0.1) as f32;
 
         if dt > 0.0 {
             if let Some(report) = self.metrics.push(dt) {
@@ -378,10 +595,47 @@ impl State {
 
         self.poll_gamepad_gesture();
 
-        // Entrada: movimento + FOV das opcoes.
+        // --- Fase 07: entrada -> simulacao de passo fixo -> interpolacao ---
+        self.pending_frame = self.take_input_frame();
+        // Recuo por tiro (aplicado uma vez por borda, nao por tick).
+        let shots = self
+            .pending_frame
+            .actions
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a,
+                    crate::input::Command::Fire | crate::input::Command::AltFire
+                )
+            })
+            .count() as u32;
+        self.pending_shots = shots;
+
+        // Tempo de jogo: pausado nao avanca (aba oculta nao "pula" o mundo).
+        let game_dt = self.clock.advance(dt);
+        // O acumulador e separado do resto do estado para o closure poder
+        // simular: `fixed_step` (mut) + `self` (mut) no mesmo `run`.
+        let steps = self.fixed_step.advance(game_dt);
+        let tick_dt = self.fixed_step.dt() as f32;
+        for _ in 0..steps {
+            self.simulate(tick_dt);
+            self.fixed_step.commit_step();
+        }
+
+        // Render: interpola entre os dois ultimos ticks.
+        let alpha = self.fixed_step.alpha();
         self.camera.fov_deg = self.opts.fov_deg;
-        self.controller
-            .update(&mut self.camera, &self.input, dt_f);
+        crate::player_camera::sync_camera(&mut self.camera, &self.motion, alpha);
+        crate::player_camera::apply_bob(&mut self.camera, &self.motion);
+        if shots > 0 {
+            crate::player_camera::apply_recoil(&mut self.camera, (shots * 90) as i32);
+        }
+
+        // Audio: aplica o snapshot do mixer no grafo Web Audio.
+        self.update_audio(dt_f32(dt));
+        if let Some(bi) = self.browser_input.as_ref() {
+            self.input_diag = bi.diagnostics();
+        }
 
         // Particulas: integra e re-bakeia billboards com os eixos da camera.
         let right = self.camera.right();
@@ -393,7 +647,7 @@ impl State {
                 (rng_state >> 8) as f32 / 16_777_216.0
             };
             self.scene
-                .update_particles(dt_f, &mut rng, right, up);
+                .update_particles(dt_f32(dt), &mut rng, right, up);
         }
         self.rng = rng_state;
 
@@ -409,6 +663,23 @@ impl State {
         // `?capture=1`: publica o resumo dos pixels do frame composto.
         if let Some(stats) = self.renderer.poll_capture() {
             self.publish_capture(&stats);
+        }
+    }
+
+    /// Aplica o resultado da mixagem (ganho/pan por voz, reverb, musica) no
+    /// backend Web Audio. Sem backend (autoplay bloqueado) nada acontece.
+    fn update_audio(&mut self, dt: f32) {
+        let listener = crate::audio::Listener::from_camera(
+            self.motion.current.eye(&self.motion.physics),
+            self.motion.current.view,
+        );
+        let snapshot = self.mixer.mix_step(dt, &listener, &[]);
+        if let Some(audio) = self.audio.as_mut() {
+            audio.set_listener(&listener);
+            audio.apply_snapshot(&snapshot, &self.mixer);
+            audio.apply_music(&snapshot);
+            audio.set_reverb(&snapshot.reverb);
+            audio.apply_settings(&self.mixer.settings);
         }
     }
 
@@ -484,6 +755,35 @@ impl State {
             &JsValue::from_bool(self.document.pointer_lock_element().is_some()),
         );
         set("paused", &JsValue::from_bool(self.paused));
+        // Fase 07: prova instrumentada de input/loop/audio.
+        set("tickHz", &JsValue::from_f64(1.0 / self.fixed_step.dt() as f64));
+        set("ticks", &JsValue::from(self.fixed_step.steps()));
+        set(
+            "droppedSteps",
+            &JsValue::from(self.fixed_step.dropped_steps() as u32),
+        );
+        set("alpha", &JsValue::from_f64(self.fixed_step.alpha() as f64));
+        set("shots", &JsValue::from(self.motion.shots as u32));
+        set("jumps", &JsValue::from(self.motion.jumps as u32));
+        set(
+            "moving",
+            &JsValue::from_bool(self.motion.current.speed_2d() > 1.0),
+        );
+        set("grounded", &JsValue::from_bool(self.motion.current.grounded));
+        set("voiceCount", &JsValue::from(self.mixer.voices().len() as u32));
+        set(
+            "audioState",
+            &JsValue::from_str(self.audio.as_ref().map(|a| a.state()).unwrap_or("off")),
+        );
+        set(
+            "worklet",
+            &JsValue::from_bool(self.audio.as_ref().is_some_and(|a| a.worklet_ready())),
+        );
+        set("rawMouse", &JsValue::from_bool(self.input_diag.raw_mouse));
+        set(
+            "keyboardLock",
+            &JsValue::from_bool(self.input_diag.keyboard_lock),
+        );
         set("meshCount", &JsValue::from(self.scene.meshes.len() as u32));
         // Estado da leitura de pixels (`?capture=1`): off/requested/pending/
         // done/failed. O smoke test do CI usa isso para diagnosticar.
@@ -504,6 +804,35 @@ impl State {
             &JsValue::from_str("__POSTAL2_METRICS__"),
             &obj,
         );
+    }
+}
+
+fn debug_logging(state: &State) -> bool {
+    state.debug
+}
+
+/// Pede o Pointer Lock com movimento cru e, em fullscreen, a Keyboard Lock.
+fn enter_game_input(state: &StateRc) {
+    let mut st = state.borrow_mut();
+    let canvas = st.canvas.clone();
+    let fullscreen = st.document.fullscreen_element().is_some();
+    match st.browser_input.as_mut() {
+        Some(bi) => {
+            bi.request_pointer_lock(&canvas);
+            if fullscreen {
+                bi.request_keyboard_lock();
+            }
+        }
+        None => canvas.request_pointer_lock(),
+    }
+}
+
+/// Delta de tempo do frame em `f32`, limitado a 100 ms.
+fn dt_f32(dt: f64) -> f32 {
+    if dt.is_finite() && dt > 0.0 {
+        dt.min(0.1) as f32
+    } else {
+        0.0
     }
 }
 
@@ -709,6 +1038,49 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
                 &format!("[Postal2WASM] ResizeObserver indisponivel: {e:?}").into(),
             ),
         }
+    }
+
+    // Fase 07: captura de teclado/mouse do navegador (Key codes independentes
+    // de layout, `movementX/Y` cru, `wheel`, blur e eventos de Pointer Lock).
+    {
+        let mouse_config = st.mouse_config;
+        let browser_input = BrowserInput::install(&window, &document, mouse_config);
+        st.input_shared = Some(browser_input.shared());
+        if debug_logging(&st) {
+            let d = browser_input.diagnostics();
+            web_sys::console::log_1(
+                &format!(
+                    "[Postal2WASM] input: pointerLock={} keyboardLock={} (indisponivel={})",
+                    d.pointer_locked, d.keyboard_lock, d.keyboard_lock_unavailable
+                )
+                .into(),
+            );
+            for line in crate::browser_input::NON_CAPTURABLE_KEYS {
+                web_sys::console::log_1(
+                    &format!("[Postal2WASM] tecla nao bloqueavel: {line}").into(),
+                );
+            }
+        }
+        st.browser_input = Some(browser_input);
+    }
+    // Keyboard Lock ao entrar em fullscreen (best effort: Firefox/Safari nao
+    // implementam; sem ela o jogo continua funcionando, so `Tab` escapa).
+    {
+        let s = state.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+            let mut g = s.borrow_mut();
+            if g.document.fullscreen_element().is_some() {
+                if let Some(bi) = g.browser_input.as_mut() {
+                    bi.request_keyboard_lock();
+                }
+            }
+        });
+        on_event(
+            document.unchecked_ref::<EventTarget>(),
+            "fullscreenchange",
+            cb,
+            &mut st.listeners,
+        );
     }
 
     // devicePixelRatio (zoom/monitor diferente) — fora do borrow antes de

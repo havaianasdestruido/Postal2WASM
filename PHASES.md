@@ -185,14 +185,42 @@ em OPFS fica para a Phase 09.
 
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
-- [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
-- [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
-- [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
+- [x] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
+- [x] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`, `unadjustedMovement`), sensibilidade, inverter Y.
+- [x] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
 - [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
-- [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
-- [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+- [x] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
+- [x] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
 
 **Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
+
+**Implementação (`runtime/src/`):**
+
+| módulo | o que faz |
+|---|---|
+| `audio/mod.rs` | mixer puro: categorias (SFX/Voz/Música/Ambiente/UI), pools com prioridade, atenuação 3D (`DistanceModel`), pan, oclusão, reverb por zona (I3DL2 de `ZoneInfo.ZoneEffect`), música com fade/loop, `MixSnapshot`. |
+| `audio/decode.rs` | payload de `Sound` do UE2 (header WAVE de 16 bytes, PCM8/16, RIFF, OggS, MP3/ID3), `ESoundSlot` (0–8) → raio/prioridade/categoria, catálogo nome→asset do VFS. |
+| `audio/webaudio.rs` (`wasm32`) | grafo Web Audio: `master → categoria → (panner → gain)` + `ConvolverNode` por zona + `AudioWorkletNode` (`postal2-mixer`) que mede o pico e publica em `globalThis.__POSTAL2_AUDIO__`. |
+| `input/keys.rs` | tabela `EInputKey` completa (254 entradas, ordem de `Interactions.uc`) e `KeyboardEvent.code` ↔ `IK_*`. |
+| `input/mod.rs` | `UserBindings` (`[Engine.Input]` do `User.ini` + defaults), `RawInput`, `translate_frame` → eixos `aBaseY`/`aStrafe`/`aMouseX/Y` e execs de borda, `MouseConfig` (sensibilidade + inverter Y). |
+| `vm/input_bridge.rs` | escreve os eixos no `PlayerInput` real do `PlayerController`, dispara `exec` (`Jump`/`Fire`/`Use`/…), carrega/regrava `[Engine.Input]` no `User.ini`. |
+| `vm/audio_natives.rs` | `PlaySound`, `PlayOwnedSound`, `PlayFlashbangSound`, `GetSoundDuration`, `PlayMusic`, `PlayMusicAttenuate`, `StopMusic`, `StopAllMusic` ligados ao mixer. |
+| `player.rs` | física do jogador com as constantes do `Pawn` (GroundSpeed/AccelRate/JumpZ/AirControl/CollisionRadius), colisão AABB com degraus/teto/inclinação, gravidade do `LevelInfo`, agachar, *bob*. |
+| `player_camera.rs` | ponte física → câmera do renderer (posição dos olhos, interpolação, recuo). |
+| `loop_timing.rs` | `FixedStep` a 30/60/120 Hz (`MAX_FRAME_DT` 0.25 s, `MAX_STEPS_PER_FRAME` 8), `alpha()` para interpolação, `GameClock` com pausa. |
+| `browser_input.rs` (`wasm32`) | listeners de `keydown`/`keyup`/`mousemove`/`wheel`/`blur`, Pointer Lock com `unadjustedMovement`, `navigator.keyboard.lock()` em fullscreen, `preventDefault` seletivo. |
+
+**Teclas não bloqueáveis (documentado e reportado no console com `?debug`):**
+`Ctrl+W`/`Ctrl+T`/`Ctrl+N`/`Ctrl+Tab` (o navegador fecha/abre abas antes do
+`keydown`), `F5`/`Ctrl+R` (recarrega), `Alt+Tab`/`Meta`/`F11` (sistema
+operacional). `Esc` chega ao jogo mas também sai do fullscreen; `Tab` é
+capturada pelo `preventDefault` fora de fullscreen e pela Keyboard Lock
+(Chrome/Edge) quando o lock está ativo.
+
+**Verificação:** `cargo test --lib --tests` (280 testes unitários + 4 da Fase 05
+no fork real + 13 de integração da Fase 07 em `runtime/tests/phase07_audio_input_loop.rs`),
+que exercitam WASD→`PlayerInput` na VM do fork, 3D/reverb/música no mixer,
+colisão, pulo, tiro, loop fixo a 144 fps e aba em segundo plano.
 
 ---
 

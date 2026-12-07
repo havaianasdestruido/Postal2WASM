@@ -260,14 +260,24 @@ def scan_uc_file(
     return native_cls, callables
 
 
+# Modulos que registram handlers alem de `natives.rs`. Desde a Fase 07 os
+# natives de audio moram em `vm/audio_natives.rs` (precisam do `AudioEngine`
+# que vive na `VirtualMachine`); o scanner precisa enxergar os dois arquivos.
+EXTRA_NATIVE_MODULES = ["audio_natives.rs"]
+
+
 def parse_registered_natives(natives_rs: Path) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     src = natives_rs.read_text(encoding="utf-8")
+    for extra in EXTRA_NATIVE_MODULES:
+        path = natives_rs.parent / extra
+        if path.is_file():
+            src += "\n" + path.read_text(encoding="utf-8")
     handlers: set[tuple[str, str]] = set()
     operators: set[tuple[str, str]] = set()
 
     # 1. `self.register("Class", "Func", ...)` diretos
     for m in re.finditer(
-        r'self\.register\(\s*"([^"]+)"\s*,\s*"([^"]+)"', src
+        r'(?:self|registry)\.register\(\s*"([^"]+)"\s*,\s*"([^"]+)"', src
     ):
         handlers.add((m.group(1).lower(), m.group(2).lower()))
 

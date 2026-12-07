@@ -58,14 +58,21 @@ Class=BasePeople.Dude
 Team=255
 
 [Engine.Input]
+; Fase 07: layout padrao (WASD + Space + Shift + Ctrl + mouse + roda + Esc).
+; As teclas sao posicoes fisicas (`KeyboardEvent.code`), entao o layout
+; funciona em AZERTY/ABNT2/Dvorak sem nenhuma configuracao.
 W=MoveForward
 S=MoveBackward
 A=StrafeLeft
 D=StrafeRight
 Space=Jump
+LeftShift=Walking
+LeftControl=Duck
 LeftMouse=Fire
 RightMouse=AltFire
 MiddleMouse=Reload
+MouseWheelUp=NextWeapon
+MouseWheelDown=PrevWeapon
 E=Use
 R=Reload
 Q=DoKick
