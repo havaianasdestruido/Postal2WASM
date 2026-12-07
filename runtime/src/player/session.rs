@@ -176,8 +176,6 @@ pub struct PlayerSession {
     spread_rng: u32,
     /// Nome da zona atual (reverb por zona).
     pub zone_name: String,
-    /// Achou a arma da VM? (uma vez so).
-    looked_up_weapon: bool,
 }
 
 impl Default for PlayerSession {
@@ -203,7 +201,6 @@ impl PlayerSession {
             shots_fired: 0,
             spread_rng: 0x9E37_79B9,
             zone_name: String::new(),
-            looked_up_weapon: false,
         }
     }
 

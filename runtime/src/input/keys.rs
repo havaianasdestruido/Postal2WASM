@@ -16,6 +16,10 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputKey(pub u8);
 
+// Os nomes seguem o enum `EInputKey` do UE2 (`LEFTMouse`), por isso o
+// `allow` — renomear para `LEFTMOUSE` quebraria a correspondencia 1:1 com
+// os `.uc` do fork e com os binds do `User.ini`.
+#[allow(non_upper_case_globals)]
 impl InputKey {
     pub const NONE: Self = Self(0);
     pub const LEFTMouse: Self = Self(1);

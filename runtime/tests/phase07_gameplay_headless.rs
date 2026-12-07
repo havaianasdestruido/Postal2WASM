@@ -645,11 +645,11 @@ defaultproperties
 
     let mut vfs = postal2_runtime::vfs::Vfs::new();
     let id = vm
-        .new_object("PlayerController", "Engine", None, ObjectId::NONE, std::collections::BTreeMap::new())
+        .new_object("PlayerController", ObjectId::NONE, None, 0)
         .expect("cria PlayerController");
     // O `PlayerInput` e `within PlayerController` (Outer = controller).
     let _ = vm
-        .new_object("PlayerInput", "Engine", None, id, std::collections::BTreeMap::new())
+        .new_object("PlayerInput", id, None, 0)
         .expect("cria PlayerInput");
     if let Some(input_id) = vm.get_object_property(id, "PlayerInput").map(|v| v.as_object()) {
         assert!(!input_id.is_none(), "PlayerInput ligado ao controller");
@@ -742,15 +742,15 @@ fn build_sound_package(
 ) -> Vec<u8> {
     let names = ["None", "Engine", "Class", "Sound", object];
     let imports = [(1, 2, 0, 3)];
-    let mut sound_bytes = Vec::new();
-    // `FString`: len (inclui o NUL) + bytes + NUL.
-    raw.push((format_tag.len() + 1) as u8);
-    raw.extend_from_slice(format_tag.as_bytes());
-    sound_bytes.push(0);
-    raw.extend_from_slice(&sample_rate.to_le_bytes());
-    raw.extend_from_slice(&channels.to_le_bytes());
-    raw.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    raw.extend_from_slice(payload);
-    let exports = [(-1, 0, 0, 4, raw.as_slice())];
+    let mut object_bytes = Vec::new();
+    // `FString` (len inclui o NUL) + rate + canais + tamanho + payload.
+    object_bytes.push((format_tag.len() + 1) as u8);
+    object_bytes.extend_from_slice(format_tag.as_bytes());
+    object_bytes.push(0);
+    object_bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    object_bytes.extend_from_slice(&channels.to_le_bytes());
+    object_bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    object_bytes.extend_from_slice(payload);
+    let exports = [(-1, 0, 0, 4, object_bytes.as_slice())];
     postal2_runtime::package::build_upackage(&names, &imports, &exports)
 }
