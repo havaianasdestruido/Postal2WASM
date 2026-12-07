@@ -643,7 +643,6 @@ defaultproperties
     )
     .expect("PlayerController");
 
-    let mut vfs = postal2_runtime::vfs::Vfs::new();
     let id = vm
         .new_object("PlayerController", ObjectId::NONE, None, 0)
         .expect("cria PlayerController");
@@ -679,7 +678,6 @@ defaultproperties
         .map(|v| v.as_bool())
         .unwrap_or(false);
     assert!(duck, "bDuck injetado");
-    let _ = vfs;
     let _ = UValue::None;
 }
 
