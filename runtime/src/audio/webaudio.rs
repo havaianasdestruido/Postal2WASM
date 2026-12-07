@@ -384,17 +384,16 @@ impl WebAudioBackend {
             let mut pending = self.pending_cmds.borrow_mut();
             pending.extend(cmds);
             // Enquanto o usuario ainda nao clicou/teclou p/ destravar o `AudioContext`,
-            // preserva todas as cargas de banco/musica (`LoadSound`/`PlayMusic`), mas limita
-            // atualizacoes continuas (`SetListener`, etc.) para nao crescer memoria sem limite.
+            // preserva todas as cargas de banco/musica, mas limita atualizacoes continuas
+            // (`UpdateListener`, etc.) para nao crescer memoria sem limite.
             if self.inner.borrow().is_none() && pending.len() > 256 {
                 pending.retain(|c| {
                     matches!(
                         c,
-                        BackendAudioCmd::LoadSound { .. }
-                            | BackendAudioCmd::LoadExternalOgg { .. }
-                            | BackendAudioCmd::PlayMusic { .. }
-                            | BackendAudioCmd::SetMixConfig(_)
-                            | BackendAudioCmd::SetZoneReverb(_)
+                        BackendAudioCmd::RegisterBankSound { .. }
+                            | BackendAudioCmd::StartMusic { .. }
+                            | BackendAudioCmd::UpdateMixConfig { .. }
+                            | BackendAudioCmd::UpdateZoneReverb { .. }
                     )
                 });
             }
@@ -556,7 +555,8 @@ impl WebAudioBackend {
                     sound,
                     raw_ogg_bytes,
                 } => {
-                    let base: &BaseAudioContext = st.ctx.as_ref();
+                    let ctx_clone = st.ctx.clone();
+                    let base: &BaseAudioContext = ctx_clone.as_ref();
                     if let Ok(abuf) = decoded_to_audio_buffer(base, &sound) {
                         st.audio_buffers.insert(key.clone(), abuf);
                     }

@@ -1204,7 +1204,9 @@ pub fn try_acquire_keyboard_lock(window: &web_sys::Window) -> bool {
         if let Ok(promise) = promise_val.dyn_into::<js_sys::Promise>() {
             // Silencia possiveis rejections quando fora de top-level fullscreen (ex.: iframe).
             let noop = wasm_bindgen::closure::Closure::once_into_js(|_: JsValue| {});
-            let _ = promise.catch(&noop.unchecked_into());
+            if let Ok(catch_fn) = noop.dyn_into::<js_sys::Function>() {
+                let _ = promise.catch(&catch_fn);
+            }
         }
         return true;
     }

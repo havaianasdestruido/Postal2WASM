@@ -17,8 +17,7 @@
 use std::f32::consts::{PI, TAU};
 
 use crate::audio::{
-    build_default_looping_music_ogg, AudioEngine, ListenerPose, PlaySoundParams, SoundCategory,
-    SoundOcclusionMode, ZoneReverbPreset,
+    AudioEngine, ListenerPose, PlaySoundParams, SoundCategory, SoundOcclusionMode,
 };
 use crate::gameloop::{lerp_angle_rad, lerp_f32, lerp_vec3, FixedStepClock, TickRateHz};
 use crate::input::{HighLevelInputAction, SampledInputTick, UeInputSubsystem};
@@ -232,7 +231,7 @@ pub struct PlayableWorld {
     pub step_toggle: bool,
     pub radio_playing: bool,
     pub radio_music_handle: i32,
-    pub active_reverb_zone: u8,
+    pub active_reverb_zone: usize,
 
     pub targets: Vec<TargetProp>,
     pub scene: Scene,
@@ -250,7 +249,7 @@ impl PlayableWorld {
         let level = BspLevel::demo();
         let mut vfs = Vfs::new();
         let mut vm = VirtualMachine::new();
-        let _ = vm.boot_headless(&mut vfs, "Postal2Demo.fuk");
+        let _ = vm.boot_map_headless(&mut vfs, "Postal2Demo.fuk", None);
 
         let mut input = UeInputSubsystem::new();
         input.sync_from_vm(&vm);
@@ -274,10 +273,9 @@ impl PlayableWorld {
             "UseRadio",
             "MenuToggle",
         ] {
-            audio.ensure_procedural_sfx(sfx);
+            let _ = audio.ensure_sound_loaded(Some(&vfs), sfx);
         }
-        let default_ogg = build_default_looping_music_ogg(22_050);
-        let _ = audio.load_ogg_bytes("Postal2Ambient", &default_ogg);
+        let _ = audio.ensure_music_loaded(Some(&vfs), "Postal2Ambient");
 
         // Monta a cena base preservando toda a iluminacao/BSP/malhas da Fase 06 + alvos e viewmodel.
         let mut scene = Scene::demo();
@@ -358,13 +356,11 @@ impl PlayableWorld {
 
         // Inicia musica ambiente `.ogg` em loop com fade-in suave.
         let radio_music_handle = audio.play_music(
+            Some(&vfs),
             "Postal2Ambient",
             1.2,
-            true,
-            103,
-            [0.0, 0.0, 45.0],
             0.95,
-            1400.0,
+            Some(([0.0, 0.0, 45.0], 1400.0)),
         );
 
         let pose = PlayerPose::default();
@@ -482,7 +478,7 @@ impl PlayableWorld {
         self.sync_pose_to_vm();
         let _ = self.vm.tick(&mut self.vfs, dt);
         self.vm
-            .flush_audio_events_to_engine(&mut self.audio, Some(&self.level));
+            .flush_audio_events_to_engine(Some(&self.vfs), &mut self.audio, Some(&self.level));
 
         // 5. Atualiza listener 3D + reverb da zona BSP atual.
         let pose_copy = self.curr_pose;
@@ -594,23 +590,21 @@ impl PlayableWorld {
     fn try_use_world(&mut self) {
         // Verifica proximidade ou mira no radio boombox central (`is_radio = true`).
         let eye = self.curr_pose.eye_position();
-        if let Some(radio) = self.targets.iter().find(|t| t.is_radio) {
-            let dx = radio.position[0] - eye[0];
-            let dy = radio.position[1] - eye[1];
-            let dz = radio.position[2] - eye[2];
+        if let Some(radio_pos) = self.targets.iter().find(|t| t.is_radio).map(|t| t.position) {
+            let dx = radio_pos[0] - eye[0];
+            let dy = radio_pos[1] - eye[1];
+            let dz = radio_pos[2] - eye[2];
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
             if dist <= 260.0 {
                 self.radio_playing = !self.radio_playing;
-                self.play_3d_sfx("UseRadio", radio.position, 0.9, 900.0, 1.0);
+                self.play_3d_sfx("UseRadio", radio_pos, 0.9, 900.0, 1.0);
                 if self.radio_playing {
                     self.radio_music_handle = self.audio.play_music(
+                        Some(&self.vfs),
                         "Postal2Ambient",
                         0.5,
-                        true,
-                        radio.id,
-                        radio.position,
                         0.95,
-                        1400.0,
+                        Some((radio_pos, 1400.0)),
                     );
                     self.set_banner("BOOMBOX: ON (OGG LOOP)", 2.2);
                 } else {
@@ -797,7 +791,8 @@ impl PlayableWorld {
                 } else {
                     0.50
                 };
-                self.play_2d_sfx(sfx, vol, 0.96 + 0.08 * self.next_rand_01());
+                let step_pitch = 0.96 + 0.08 * self.next_rand_01();
+                self.play_2d_sfx(sfx, vol, step_pitch);
             }
         } else {
             self.curr_pose.bob_amount *= (1.0 - 10.0 * dt).max(0.0);
@@ -861,7 +856,8 @@ impl PlayableWorld {
                 self.curr_pose.recoil_kick = (self.curr_pose.recoil_kick + 0.032).min(0.14);
                 self.muzzle_flash_timer = 0.065;
                 self.shots_fired += 1;
-                self.play_2d_sfx("PistolFire", 0.90, 0.97 + 0.06 * self.next_rand_01());
+                let fire_pitch = 0.97 + 0.06 * self.next_rand_01();
+                self.play_2d_sfx("PistolFire", 0.90, fire_pitch);
                 self.cast_hitscan_ray(0.004, 38.0, 2000.0);
                 if self.pistol_mag == 0 {
                     self.try_start_reload();
@@ -1005,46 +1001,48 @@ impl PlayableWorld {
 
     fn play_2d_sfx(&mut self, name: &str, volume: f32, pitch: f32) {
         let _ = self.audio.play_sound(
+            Some(&self.vfs),
+            None,
             PlaySoundParams {
-                actor_id: 1,
                 sound_name: name.to_string(),
-                category: SoundCategory::Sfx,
+                owner_actor_id: 1,
                 slot: 0,
+                category: SoundCategory::Sfx,
                 volume,
-                no_override: false,
-                radius: 1600.0,
                 pitch,
+                radius: 1600.0,
                 attenuate: false,
-                positional_3d: false,
-                location: self.curr_pose.eye_position(),
+                no_override: false,
+                looping: false,
+                position: self.curr_pose.eye_position(),
                 occlusion: SoundOcclusionMode::None,
             },
-            None,
         );
     }
 
     fn play_3d_sfx(&mut self, name: &str, location: Vec3, volume: f32, radius: f32, pitch: f32) {
         let _ = self.audio.play_sound(
-            PlaySoundParams {
-                actor_id: 0,
-                sound_name: name.to_string(),
-                category: SoundCategory::Sfx,
-                slot: 0,
-                volume,
-                no_override: false,
-                radius,
-                pitch,
-                attenuate: true,
-                positional_3d: true,
-                location,
-                occlusion: SoundOcclusionMode::Level,
-            },
+            Some(&self.vfs),
             Some(&self.level),
+            PlaySoundParams {
+                sound_name: name.to_string(),
+                owner_actor_id: 0,
+                slot: 0,
+                category: SoundCategory::Sfx,
+                volume,
+                pitch,
+                radius,
+                attenuate: true,
+                no_override: false,
+                looping: false,
+                position: location,
+                occlusion: SoundOcclusionMode::Bsp,
+            },
         );
     }
 
-    fn set_banner(&mut self, msg: String, duration: f32) {
-        self.status_banner = msg;
+    fn set_banner(&mut self, msg: impl Into<String>, duration: f32) {
+        self.status_banner = msg.into();
         self.status_timer = duration;
     }
 
@@ -1083,24 +1081,17 @@ impl PlayableWorld {
     fn sync_listener_and_reverb(&mut self, pose: &PlayerPose) {
         let eye = pose.eye_position();
         let rot = pose.to_uru_rotator();
-        self.audio.set_listener(
+        let zone_id = self.level.zone_at(eye);
+        self.active_reverb_zone = zone_id;
+        self.audio.update_listener(
             ListenerPose {
-                location: eye,
-                rotation: rot,
+                position: eye,
                 velocity: pose.velocity,
+                rotation: rot,
+                zone_index: zone_id,
             },
             Some(&self.level),
         );
-        let zone_id = self.level.zone_at(eye);
-        let zone_name = self
-            .level
-            .zones
-            .get(zone_id as usize)
-            .map(|z| z.name.as_str())
-            .unwrap_or("Room");
-        let preset = ZoneReverbPreset::for_zone(zone_id, zone_name);
-        self.active_reverb_zone = zone_id;
-        self.audio.set_zone_reverb(preset);
     }
 
     /// Calcula a camera interpolada (`alpha`) e atualiza as transformacoes interpoladas dos props,
@@ -1559,8 +1550,7 @@ mod tests {
         assert!(world.targets[0].health < 100.0);
 
         // 3. Verifica que o mixer de audio gerou sinal real (SFX + musica `.ogg` + reverb).
-        let mut pcm = [0.0f32; 2048];
-        world.audio.mix_interleaved_stereo(&mut pcm, 1024);
+        let pcm = world.audio.mix_interleaved_stereo(1024);
         let energy: f32 = pcm.iter().map(|s| s * s).sum();
         assert!(energy > 0.01, "mixer deve produzir audio audivel: energy={energy}");
     }

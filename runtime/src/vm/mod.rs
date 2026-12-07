@@ -219,6 +219,7 @@ impl VirtualMachine {
     /// Drena todos os eventos de audio emitidos pela VM neste passo e os encaminha ao `AudioEngine`.
     pub fn flush_audio_events_to_engine(
         &mut self,
+        vfs: Option<&Vfs>,
         audio: &mut AudioEngine,
         bsp: Option<&BspLevel>,
     ) {
@@ -242,53 +243,50 @@ impl VirtualMachine {
                     location,
                     category,
                 } => {
-                    audio.ensure_procedural_sfx(&sound_name);
                     let _ = audio.play_sound(
-                        PlaySoundParams {
-                            actor_id,
-                            sound_name,
-                            category,
-                            slot,
-                            volume,
-                            no_override,
-                            radius,
-                            pitch,
-                            attenuate,
-                            positional_3d,
-                            location,
-                            occlusion: SoundOcclusionMode::Level,
-                        },
+                        vfs,
                         bsp,
+                        PlaySoundParams {
+                            sound_name,
+                            owner_actor_id: actor_id,
+                            slot,
+                            category,
+                            volume,
+                            pitch,
+                            radius,
+                            attenuate: attenuate && positional_3d,
+                            no_override,
+                            looping: false,
+                            position: location,
+                            occlusion: if positional_3d {
+                                SoundOcclusionMode::Bsp
+                            } else {
+                                SoundOcclusionMode::None
+                            },
+                        },
                     );
                 }
                 VmAudioEvent::PlayFlashbang {
-                    actor_id,
+                    actor_id: _,
                     sound_name,
-                    volume,
-                    radius,
-                    pitch,
-                    location,
+                    volume: _,
+                    radius: _,
+                    pitch: _,
+                    location: _,
                 } => {
-                    audio.play_flashbang(&sound_name, actor_id, location, volume, radius, pitch);
+                    let _ = audio.play_flashbang(vfs, &sound_name, 2.5);
                 }
                 VmAudioEvent::PlayMusic {
                     song,
                     fade_in_time,
                     attenuate,
-                    actor_id,
+                    actor_id: _,
                     location,
                     volume,
                     radius,
                 } => {
-                    let _ = audio.play_music(
-                        &song,
-                        fade_in_time,
-                        attenuate,
-                        actor_id,
-                        location,
-                        volume,
-                        radius,
-                    );
+                    let spatial = attenuate.then_some((location, radius));
+                    let _ = audio.play_music(vfs, &song, fade_in_time, volume, spatial);
                 }
                 VmAudioEvent::StopMusic {
                     handle,
