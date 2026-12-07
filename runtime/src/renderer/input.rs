@@ -19,6 +19,11 @@ pub const MAX_PITCH_URU: i32 = 16384;
 pub const DEFAULT_MOVE_SPEED: f32 = 420.0;
 
 /// Acoes mapeadas a partir de codigos `KeyboardEvent.code`.
+///
+/// Phase 07: WASD move, `Espaco` pula, `Shift` corre, `Ctrl` agacha,
+/// `E` usa, `R` recarrega; mouse atira (botoes chegam por evento, mas o
+/// estado segurado fica aqui para armas automaticas). `Up`/`Down` (voo
+/// livre) ficam em `PageUp`/`PageDown` para depuracao.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Forward,
@@ -28,6 +33,12 @@ pub enum Action {
     Up,
     Down,
     Sprint,
+    Jump,
+    Crouch,
+    Use,
+    Reload,
+    Fire,
+    AltFire,
 }
 
 /// Mapeia `KeyboardEvent.code` (layout-independente) para uma [`Action`].
@@ -37,9 +48,13 @@ pub fn key_action(code: &str) -> Option<Action> {
         "KeyS" | "ArrowDown" => Some(Action::Back),
         "KeyA" => Some(Action::Left),
         "KeyD" => Some(Action::Right),
-        "Space" | "KeyE" | "PageUp" => Some(Action::Up),
-        "ControlLeft" | "ControlRight" | "KeyQ" | "PageDown" => Some(Action::Down),
+        "PageUp" => Some(Action::Up),
+        "PageDown" | "KeyQ" => Some(Action::Down),
         "ShiftLeft" | "ShiftRight" => Some(Action::Sprint),
+        "Space" => Some(Action::Jump),
+        "ControlLeft" | "ControlRight" => Some(Action::Crouch),
+        "KeyE" => Some(Action::Use),
+        "KeyR" => Some(Action::Reload),
         _ => None,
     }
 }
@@ -54,6 +69,12 @@ pub struct InputState {
     pub up: bool,
     pub down: bool,
     pub sprint: bool,
+    pub jump: bool,
+    pub crouch: bool,
+    pub use_: bool,
+    pub reload: bool,
+    pub fire: bool,
+    pub alt_fire: bool,
 }
 
 impl InputState {
@@ -229,9 +250,21 @@ mod tests {
         assert_eq!(key_action("KeyS"), Some(Action::Back));
         assert_eq!(key_action("KeyA"), Some(Action::Left));
         assert_eq!(key_action("KeyD"), Some(Action::Right));
-        assert_eq!(key_action("Space"), Some(Action::Up));
         assert_eq!(key_action("ShiftLeft"), Some(Action::Sprint));
         assert_eq!(key_action("KeyZ"), None);
+    }
+
+    #[test]
+    fn phase07_action_keys() {
+        // Phase 07: Espaco pula, Ctrl agacha, E usa, R recarrega.
+        assert_eq!(key_action("Space"), Some(Action::Jump));
+        assert_eq!(key_action("ControlLeft"), Some(Action::Crouch));
+        assert_eq!(key_action("ControlRight"), Some(Action::Crouch));
+        assert_eq!(key_action("KeyE"), Some(Action::Use));
+        assert_eq!(key_action("KeyR"), Some(Action::Reload));
+        // Voo livre (debug) fica em PageUp/PageDown.
+        assert_eq!(key_action("PageUp"), Some(Action::Up));
+        assert_eq!(key_action("PageDown"), Some(Action::Down));
     }
 
     #[test]

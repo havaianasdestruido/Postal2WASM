@@ -254,7 +254,7 @@ impl Scene {
         canvas.draw_text(
             320.0,
             60.0,
-            "PHASE 06 - WEBGPU RENDERER",
+            "PHASE 07 - AUDIO + INPUT + LOOP",
             1.0,
             [0.8, 0.9, 1.0, 1.0],
             TextAlign::Center,
@@ -409,6 +409,35 @@ impl Scene {
             db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
         });
         items
+    }
+
+    /// Dispara uma rajada de particulas numa origem (tiro da Phase 07).
+    ///
+    /// Cria o [`ParticleSystem`] e a malha billboard correspondente (a
+    /// mesma ordem e mantida para o [`Scene::update_particles`] casar os
+    /// sistemas com as malhas). Limite de sistemas vivos para nao crescer
+    /// sem parar: o mais antigo e descartado.
+    pub fn spawn_burst(&mut self, origin: Vec3, params: EmitterParams, right: Vec3, up: Vec3) {
+        const MAX_SYSTEMS: usize = 16;
+        if self.particle_systems.len() >= MAX_SYSTEMS {
+            self.particle_systems.remove(0);
+            if let Some(pos) = self.meshes.iter().position(|m| m.kind == MeshKind::Particle) {
+                self.meshes.remove(pos);
+            }
+        }
+        let mut system = ParticleSystem::new(params, origin);
+        let mut rng = || 0.5f32;
+        system.update(0.02, &mut rng);
+        let (verts, idx) = system.billboard_vertices(right, up);
+        self.meshes.push(DrawMesh::new(
+            verts,
+            idx,
+            system.material(),
+            Mat4::identity(),
+            Aabb::from_sphere(origin, 250.0),
+            MeshKind::Particle,
+        ));
+        self.particle_systems.push(system);
     }
 
     /// Atualiza as particulas da cena e re-bakeia os vertices billboard.

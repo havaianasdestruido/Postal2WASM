@@ -301,6 +301,40 @@ impl Mat4 {
 }
 
 /// Converte graus para radianos.
+
+/// Intersecao raio-AABB (slab method): retorna a distancia `t` ao longo do
+/// raio (`origin + t * dir`) ou `None` se nao bater. `dir` precisa estar
+/// normalizado. Usado pelo tiro da Phase 07 para achar o ponto de impacto.
+pub fn ray_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
+    let mut t_min = f32::NEG_INFINITY;
+    let mut t_max = f32::INFINITY;
+    for i in 0..3 {
+        let d = dir[i];
+        if d.abs() < 1e-9 {
+            // Raio paralelo ao slab: precisa estar dentro.
+            if origin[i] < min[i] || origin[i] > max[i] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = (min[i] - origin[i]) * inv;
+            let mut t1 = (max[i] - origin[i]) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_min > t_max {
+                return None;
+            }
+        }
+    }
+    if t_max < 0.0 {
+        return None; // AABB atras do raio
+    }
+    Some(if t_min >= 0.0 { t_min } else { 0.0 })
+}
+
 pub fn deg_to_rad(deg: f32) -> f32 {
     deg * (PI / 180.0)
 }
@@ -435,5 +469,25 @@ mod tests {
     fn deg_rad_roundtrip() {
         assert!(approx(deg_to_rad(180.0), PI));
         assert!(approx(rad_to_deg(PI), 180.0));
+    }
+
+    #[test]
+    fn ray_aabb_hits_and_misses() {
+        let min = [0.0, 0.0, 0.0];
+        let max = [100.0, 100.0, 100.0];
+        // Raio de longe para o centro da caixa.
+        let t = ray_aabb([-500.0, 50.0, 50.0], [1.0, 0.0, 0.0], min, max);
+        assert_eq!(t, Some(500.0));
+        // Fora do slab Y -> nao bate.
+        assert_eq!(ray_aabb([-500.0, 500.0, 50.0], [1.0, 0.0, 0.0], min, max), None);
+        // Caixa atras do raio.
+        assert_eq!(ray_aabb([500.0, 50.0, 50.0], [1.0, 0.0, 0.0], min, max), None);
+        // Origem dentro da caixa -> t = 0.
+        assert_eq!(ray_aabb([50.0, 50.0, 50.0], [1.0, 0.0, 0.0], min, max), Some(0.0));
+        // Raio paralelo fora do slab Z.
+        assert_eq!(ray_aabb([-500.0, 50.0, 500.0], [1.0, 0.0, 0.0], min, max), None);
+        // Direcao negativa.
+        let t2 = ray_aabb([600.0, 50.0, 50.0], [-1.0, 0.0, 0.0], min, max);
+        assert_eq!(t2, Some(500.0));
     }
 }

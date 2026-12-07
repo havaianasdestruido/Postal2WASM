@@ -9,3 +9,4 @@
 | ADR-005 | Versão alvo: Postal 2 (base = o que o fork cobre); gate de compatibilidade | Aceito |
 | ADR-006 | Fallback WebGL2: fora do escopo da Phase 03 (mensagem de erro dentro do canvas) | Aceito |
 | ADR-007 | Threads: single-thread na Phase 03; sem SharedArrayBuffer/COOP-COEP (GitHub Pages) | Aceito |
+| ADR-008 | Phase 07: áudio Web Audio (modelo puro + worklet), input por `EInputKey` no `PlayerInput`, loop de passo fixo com interpolação | Aceito |
