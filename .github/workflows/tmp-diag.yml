@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [ arena/13bc0159-postal2wasm ]
+permissions:
+  contents: write
 jobs:
   diag:
     runs-on: ubuntu-latest
@@ -12,4 +14,13 @@ jobs:
       - name: cargo check (host)
         run: |
           cd runtime
-          cargo check --all-targets --message-format=short 2>&1 | tail -160
+          cargo check --all-targets --message-format=short > /tmp/check.log 2>&1 || true
+          tail -300 /tmp/check.log
+      - name: publish log to branch
+        run: |
+          cp /tmp/check.log ./ci-diag.log
+          git config user.name "ci-diag"
+          git config user.email "ci-diag@example.com"
+          git add ci-diag.log
+          git commit -m "ci-diag: cargo check log" || true
+          git push || true
