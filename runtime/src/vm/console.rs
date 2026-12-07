@@ -1,5 +1,6 @@
 //! Despachante de comandos de console (`ConsoleCommand()`, `exec function`, `GET`/`SET` INI, input e saves).
 
+use crate::input::{einput_key_name, name_to_einput_key};
 use crate::vfs::Vfs;
 
 use super::object::PropType;
@@ -64,14 +65,39 @@ pub fn execute_console_command(
         }
         "KEYBINDING" => {
             let key = rest.trim();
+            let resolved_key = if let Ok(code) = key.parse::<i32>() {
+                key_code_to_name(code).to_string()
+            } else {
+                key.to_string()
+            };
             vm.ini
-                .get_value("User", "Engine.Input", key)
+                .get_value("User", "Engine.Input", &resolved_key)
                 .unwrap_or("")
                 .to_string()
         }
         "BINDING2KEYSTR" | "GETKEYFORBINDING" => {
-            let target = rest.trim();
+            let target = rest.trim().trim_matches('"');
             find_key_for_binding(vm, target)
+        }
+        "BINDING2KEYVAL" => {
+            // Ex.: `BINDING2KEYVAL "SwitchWeapon 1" 0` ou `BINDING2KEYVAL "ConsoleToggle" 0`
+            let words = tokenize_console_words(rest);
+            let wanted = words.first().map(String::as_str).unwrap_or("");
+            let nth = words
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            find_nth_key_code_for_binding(vm, wanted, nth, false).to_string()
+        }
+        "FINDAXIS" => {
+            // Ex.: `FINDAXIS aBaseY 0` -> procura `Axis aBaseY` em `[Engine.Input]`
+            let words = tokenize_console_words(rest);
+            let axis_name = words.first().map(String::as_str).unwrap_or("");
+            let nth = words
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            find_nth_key_code_for_binding(vm, axis_name, nth, true).to_string()
         }
         "ISKEYBIND" => {
             let (k_tok, bind_tok) = split_first_word(rest);
@@ -127,7 +153,12 @@ pub fn execute_console_command(
             }
             String::new()
         }
-        "DISCONNECT" | "EXIT" | "QUIT" | "FLUSH" | "STAT" | "MEMSTAT" => String::new(),
+        "DISCONNECT" | "EXIT" | "QUIT" | "FLUSH" | "STAT" | "MEMSTAT" | "SOUND_REBOOT" => {
+            if upper == "SOUND_REBOOT" {
+                vm.audio_config_dirty = true;
+            }
+            String::new()
+        }
         _ => dispatch_exec_function(vm, vfs, caller, cmd, rest),
     }
 }
@@ -203,6 +234,9 @@ fn handle_set(vm: &mut VirtualMachine, vfs: &mut Vfs, rest: &str) -> String {
 
     vm.ini
         .set_and_flush(vfs, &ini_stem, &sec_name, prop_name, raw_val.trim());
+    if sec_name.to_ascii_lowercase().contains("audio") {
+        vm.audio_config_dirty = true;
+    }
     String::new()
 }
 
@@ -232,6 +266,9 @@ fn find_key_for_binding(vm: &VirtualMachine, wanted: &str) -> String {
         return String::new();
     };
     for (_, (orig_key, vals)) in &sec.entries {
+        if orig_key.to_ascii_lowercase().starts_with("aliases") {
+            continue;
+        }
         for (_, v) in vals {
             if v.split('|')
                 .any(|part| part.trim().eq_ignore_ascii_case(wanted))
@@ -241,6 +278,51 @@ fn find_key_for_binding(vm: &VirtualMachine, wanted: &str) -> String {
         }
     }
     String::new()
+}
+
+fn find_nth_key_code_for_binding(
+    vm: &VirtualMachine,
+    wanted: &str,
+    nth: usize,
+    is_axis: bool,
+) -> i32 {
+    if wanted.is_empty() {
+        return 0;
+    }
+    let Some(doc) = vm.ini.doc("User") else {
+        return 0;
+    };
+    let Some(sec) = doc.section("Engine.Input") else {
+        return 0;
+    };
+    let axis_needle = format!("axis {}", wanted.to_ascii_lowercase());
+    let mut seen = 0usize;
+    for (_, (orig_key, vals)) in &sec.entries {
+        if orig_key.to_ascii_lowercase().starts_with("aliases") {
+            continue;
+        }
+        let code = name_to_einput_key(orig_key);
+        if code == 0 {
+            continue;
+        }
+        let matched = vals.iter().any(|(_, v)| {
+            v.split('|').any(|part| {
+                let p = part.trim();
+                if is_axis {
+                    p.to_ascii_lowercase().contains(&axis_needle)
+                } else {
+                    p.eq_ignore_ascii_case(wanted)
+                }
+            })
+        });
+        if matched {
+            if seen == nth {
+                return code as i32;
+            }
+            seen += 1;
+        }
+    }
+    0
 }
 
 fn dispatch_exec_function(
@@ -414,75 +496,13 @@ fn parse_and_apply_res(vm: &mut VirtualMachine, spec: &str) {
 }
 
 fn key_code_to_name(code: i32) -> &'static str {
-    match code {
-        1 => "LeftMouse",
-        2 => "RightMouse",
-        4 => "MiddleMouse",
-        8 => "Backspace",
-        9 => "Tab",
-        13 => "Enter",
-        16 => "Shift",
-        17 => "Ctrl",
-        18 => "Alt",
-        27 => "Escape",
-        32 => "Space",
-        37 => "Left",
-        38 => "Up",
-        39 => "Right",
-        40 => "Down",
-        48 => "0",
-        49 => "1",
-        50 => "2",
-        51 => "3",
-        52 => "4",
-        53 => "5",
-        54 => "6",
-        55 => "7",
-        56 => "8",
-        57 => "9",
-        65 => "A",
-        66 => "B",
-        67 => "C",
-        68 => "D",
-        69 => "E",
-        70 => "F",
-        71 => "G",
-        72 => "H",
-        73 => "I",
-        74 => "J",
-        75 => "K",
-        76 => "L",
-        77 => "M",
-        78 => "N",
-        79 => "O",
-        80 => "P",
-        81 => "Q",
-        82 => "R",
-        83 => "S",
-        84 => "T",
-        85 => "U",
-        86 => "V",
-        87 => "W",
-        88 => "X",
-        89 => "Y",
-        90 => "Z",
-        112 => "F1",
-        113 => "F2",
-        114 => "F3",
-        115 => "F4",
-        116 => "F5",
-        117 => "F6",
-        118 => "F7",
-        119 => "F8",
-        120 => "F9",
-        121 => "F10",
-        122 => "F11",
-        123 => "F12",
-        192 => "Tilde",
-        236 => "MouseWheelUp",
-        237 => "MouseWheelDown",
-        _ => "Unknown",
+    if let Ok(b) = u8::try_from(code) {
+        let n = einput_key_name(b);
+        if !n.is_empty() {
+            return n;
+        }
     }
+    "Unknown"
 }
 
 fn current_gmtime_string(sim_seconds: f32) -> String {

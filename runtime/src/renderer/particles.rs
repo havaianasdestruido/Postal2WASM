@@ -136,6 +136,14 @@ impl ParticleSystem {
         self.particles.iter().filter(|p| p.alive).count()
     }
 
+    /// Emite imediatamente `count` particulas a partir de `origin` (ex.: impacto de tiro / sangue / faiscas).
+    pub fn emit_burst(&mut self, origin: Vec3, count: usize, rng: &mut dyn FnMut() -> f32) {
+        self.origin = origin;
+        for _ in 0..count {
+            self.spawn_one(rng);
+        }
+    }
+
     /// Atualiza o sistema (`dt` em segundos).
     ///
     /// `rng` devolve valores em `[0, 1)` (injetado para testes).

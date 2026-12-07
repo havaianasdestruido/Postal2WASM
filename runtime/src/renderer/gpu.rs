@@ -152,6 +152,7 @@ pub struct WgpuRenderer {
     target_size: (u32, u32),
     // Texturas.
     sampler: wgpu::Sampler,
+    font_sampler: wgpu::Sampler,
     textures: HashMap<i32, GpuTexture>,
     material_bind_groups: HashMap<(i32, i32), wgpu::BindGroup>,
     fallback_texture: wgpu::Texture,
@@ -398,6 +399,15 @@ impl WgpuRenderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let font_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
         let fallback = DecodedTexture::fallback(64, 64);
         let (fallback_texture, fallback_view) =
             upload_texture(&device, &queue, &fallback, "fallback-texture");
@@ -436,7 +446,7 @@ impl WgpuRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(&font_sampler),
                 },
             ],
         });
@@ -513,6 +523,7 @@ impl WgpuRenderer {
             bloom_b_view: None,
             target_size: (0, 0),
             sampler,
+            font_sampler,
             textures: HashMap::new(),
             material_bind_groups: HashMap::new(),
             fallback_texture,

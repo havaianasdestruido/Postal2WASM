@@ -21,7 +21,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::audio::{
+    AudioEngine, AudioMixConfig, PlaySoundParams, SoundCategory, SoundOcclusionMode,
+};
 use crate::package::UPackage;
+use crate::renderer::bsp::BspLevel;
 use crate::vfs::{decode_text_bytes, Vfs};
 
 use self::bytecode::BytecodeChunk;
@@ -52,6 +56,49 @@ pub struct HeadlessBootReport {
     pub pawn: ObjectId,
     pub actor_count: usize,
     pub script_errors: Vec<String>,
+}
+
+/// Evento de audio emitido pelas funcoes nativas de `Actor` (`PlaySound`, `PlayMusic`, etc.)
+/// para consumo pelo `AudioEngine` / `WebAudioBackend` da Fase 07.
+#[derive(Debug, Clone)]
+pub enum VmAudioEvent {
+    PlaySound {
+        actor_id: u32,
+        sound_name: String,
+        slot: u8,
+        volume: f32,
+        no_override: bool,
+        radius: f32,
+        pitch: f32,
+        attenuate: bool,
+        positional_3d: bool,
+        location: [f32; 3],
+        category: SoundCategory,
+    },
+    PlayFlashbang {
+        actor_id: u32,
+        sound_name: String,
+        volume: f32,
+        radius: f32,
+        pitch: f32,
+        location: [f32; 3],
+    },
+    PlayMusic {
+        song: String,
+        fade_in_time: f32,
+        attenuate: bool,
+        actor_id: u32,
+        location: [f32; 3],
+        volume: f32,
+        radius: f32,
+    },
+    StopMusic {
+        handle: i32,
+        fade_out_time: f32,
+    },
+    StopAllMusic {
+        fade_out_time: f32,
+    },
 }
 
 /// Maquina virtual UnrealScript 2.x (single-threaded conforme ADR-007, `wasm32`-ready).
@@ -87,6 +134,9 @@ pub struct VirtualMachine {
     pub screen_width: i32,
     pub screen_height: i32,
     pub is_fullscreen: bool,
+    pub audio_events: Vec<VmAudioEvent>,
+    pub next_music_handle: i32,
+    pub audio_config_dirty: bool,
     pub(crate) call_depth: usize,
 }
 
@@ -126,10 +176,131 @@ impl VirtualMachine {
             screen_width: 1280,
             screen_height: 720,
             is_fullscreen: false,
+            audio_events: Vec::new(),
+            next_music_handle: 1,
+            audio_config_dirty: true,
             call_depth: 0,
         };
         vm.load_builtin_stubs();
         vm
+    }
+
+    /// Extrai `AudioMixConfig` a partir de `[ALAudio.ALAudioSubsystem]` em `Postal2.ini`.
+    pub fn read_audio_mix_config(&self) -> AudioMixConfig {
+        let mut cfg = AudioMixConfig::default();
+        let sec = "ALAudio.ALAudioSubsystem";
+        if let Some(v) = self.ini.get_value("Postal2", sec, "SoundVolume") {
+            if let Ok(f) = v.trim().parse::<f32>() {
+                cfg.sfx_volume = f.clamp(0.0, 2.0);
+            }
+        }
+        if let Some(v) = self.ini.get_value("Postal2", sec, "VoiceVolume") {
+            if let Ok(f) = v.trim().parse::<f32>() {
+                cfg.voice_volume = f.clamp(0.0, 2.0);
+            }
+        }
+        if let Some(v) = self.ini.get_value("Postal2", sec, "MusicVolume") {
+            if let Ok(f) = v.trim().parse::<f32>() {
+                cfg.music_volume = f.clamp(0.0, 2.0);
+            }
+        }
+        if let Some(v) = self.ini.get_value("Postal2", sec, "Use3DSound") {
+            cfg.use_3d_sound = v.trim().eq_ignore_ascii_case("true") || v.trim() == "1";
+        }
+        if let Some(v) = self.ini.get_value("Postal2", sec, "UseEAX") {
+            cfg.use_eax_reverb = v.trim().eq_ignore_ascii_case("true") || v.trim() == "1";
+        }
+        if let Some(v) = self.ini.get_value("Postal2", sec, "ReverseStereo") {
+            cfg.reverse_stereo = v.trim().eq_ignore_ascii_case("true") || v.trim() == "1";
+        }
+        cfg
+    }
+
+    /// Drena todos os eventos de audio emitidos pela VM neste passo e os encaminha ao `AudioEngine`.
+    pub fn flush_audio_events_to_engine(
+        &mut self,
+        audio: &mut AudioEngine,
+        bsp: Option<&BspLevel>,
+    ) {
+        if self.audio_config_dirty {
+            audio.set_mix_config(self.read_audio_mix_config());
+            self.audio_config_dirty = false;
+        }
+        let events = std::mem::take(&mut self.audio_events);
+        for ev in events {
+            match ev {
+                VmAudioEvent::PlaySound {
+                    actor_id,
+                    sound_name,
+                    slot,
+                    volume,
+                    no_override,
+                    radius,
+                    pitch,
+                    attenuate,
+                    positional_3d,
+                    location,
+                    category,
+                } => {
+                    audio.ensure_procedural_sfx(&sound_name);
+                    let _ = audio.play_sound(
+                        PlaySoundParams {
+                            actor_id,
+                            sound_name,
+                            category,
+                            slot,
+                            volume,
+                            no_override,
+                            radius,
+                            pitch,
+                            attenuate,
+                            positional_3d,
+                            location,
+                            occlusion: SoundOcclusionMode::Level,
+                        },
+                        bsp,
+                    );
+                }
+                VmAudioEvent::PlayFlashbang {
+                    actor_id,
+                    sound_name,
+                    volume,
+                    radius,
+                    pitch,
+                    location,
+                } => {
+                    audio.play_flashbang(&sound_name, actor_id, location, volume, radius, pitch);
+                }
+                VmAudioEvent::PlayMusic {
+                    song,
+                    fade_in_time,
+                    attenuate,
+                    actor_id,
+                    location,
+                    volume,
+                    radius,
+                } => {
+                    let _ = audio.play_music(
+                        &song,
+                        fade_in_time,
+                        attenuate,
+                        actor_id,
+                        location,
+                        volume,
+                        radius,
+                    );
+                }
+                VmAudioEvent::StopMusic {
+                    handle,
+                    fade_out_time,
+                } => {
+                    audio.stop_music(handle, fade_out_time);
+                }
+                VmAudioEvent::StopAllMusic { fade_out_time } => {
+                    audio.stop_all_music(fade_out_time);
+                }
+            }
+        }
     }
 
     pub fn next_random_u32(&mut self) -> u32 {

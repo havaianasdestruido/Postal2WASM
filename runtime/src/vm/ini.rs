@@ -49,6 +49,15 @@ GameSpeed=1.000000
 MaxPlayers=1
 bWidescreenStretch=False
 BodiesSliderMax=15
+
+[ALAudio.ALAudioSubsystem]
+MusicVolume=0.550000
+SoundVolume=0.850000
+VoiceVolume=0.950000
+Use3DSound=True
+UseEAX=True
+CompatibilityMode=False
+ReverseStereo=False
 ";
 
 pub const DEFAULT_USER_INI: &str = "\
@@ -58,14 +67,33 @@ Class=BasePeople.Dude
 Team=255
 
 [Engine.Input]
+Aliases[0]=(Command=\"Button bFire | Fire\",Alias=\"Fire\")
+Aliases[1]=(Command=\"Button bAltFire | AltFire\",Alias=\"AltFire\")
+Aliases[2]=(Command=\"Axis aBaseY Speed=+300.0\",Alias=\"MoveForward\")
+Aliases[3]=(Command=\"Axis aBaseY Speed=-300.0\",Alias=\"MoveBackward\")
+Aliases[4]=(Command=\"Axis aStrafe Speed=-300.0\",Alias=\"StrafeLeft\")
+Aliases[5]=(Command=\"Axis aStrafe Speed=+300.0\",Alias=\"StrafeRight\")
+Aliases[6]=(Command=\"Jump | Axis aUp Speed=+300.0\",Alias=\"Jump\")
+Aliases[7]=(Command=\"Button bDuck | Axis aUp Speed=-300.0\",Alias=\"Duck\")
+Aliases[8]=(Command=\"Button bRun\",Alias=\"Walking\")
 W=MoveForward
 S=MoveBackward
 A=StrafeLeft
 D=StrafeRight
 Space=Jump
+Shift=Walking
+Ctrl=Duck
+C=Duck
 LeftMouse=Fire
 RightMouse=AltFire
 MiddleMouse=Reload
+MouseX=Count bXAxis | Axis aMouseX Speed=2.0
+MouseY=Count bYAxis | Axis aMouseY Speed=2.0
+MouseWheelUp=NextWeapon
+MouseWheelDown=PrevWeapon
+1=SwitchWeapon 1
+2=SwitchWeapon 2
+3=SwitchWeapon 3
 E=Use
 R=Reload
 Q=DoKick
@@ -75,6 +103,10 @@ Tilde=ConsoleToggle
 F6=QuickSave
 F9=QuickLoad
 Escape=ShowMenu
+
+[Engine.PlayerInput]
+MouseSensitivity=3.000000
+bInvertMouse=False
 
 [Engine.Controller]
 Handedness=1.000000

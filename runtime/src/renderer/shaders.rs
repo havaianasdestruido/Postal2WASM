@@ -433,8 +433,9 @@ fn vs_canvas(
 
 @fragment
 fn fs_canvas(input: CanvasOut) -> @location(0) vec4<f32> {
-    let tex = textureSample(font_tex, font_sampler, input.uv);
-    return vec4<f32>(input.color.rgb, input.color.a * tex.a);
+    let tex = textureSample(font_tex, font_sampler, clamp(input.uv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    let alpha = select(input.color.a * tex.a, input.color.a, input.uv.x < 0.0);
+    return vec4<f32>(input.color.rgb, alpha);
 }
 "#;
 

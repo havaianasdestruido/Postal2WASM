@@ -304,8 +304,10 @@ impl Canvas {
                         color: [f32; 4],
                         out: &mut Vec<f32>| {
             let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
-            for (i, (cx, cy)) in corners.iter().enumerate() {
-                let ndc = to_ndc(*cx, *cy);
+            // Dois triangulos CCW (0-1-2 e 0-2-3) para `PrimitiveTopology::TriangleList`.
+            for &i in &[0usize, 1, 2, 0, 2, 3] {
+                let (cx, cy) = corners[i];
+                let ndc = to_ndc(cx, cy);
                 out.extend_from_slice(&ndc);
                 out.extend_from_slice(&uv[i]);
                 out.extend_from_slice(&color);
@@ -341,13 +343,13 @@ impl Canvas {
                     h,
                     color,
                 } => {
-                    // Retangulo sem textura: UV degenerado (cor pura).
+                    // Retangulo sem textura: UV negativo sinaliza cor solida no `CANVAS_SHADER`.
                     quad(
                         *x,
                         *y,
                         x + w,
                         y + h,
-                        [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+                        [[-1.0, -1.0], [-1.0, -1.0], [-1.0, -1.0], [-1.0, -1.0]],
                         *color,
                         &mut out,
                     );
@@ -373,10 +375,11 @@ impl Canvas {
                             let idx = (ch as u32).saturating_sub(32);
                             let cell_col = (idx % atlas_cols) as f32;
                             let cell_row = (idx / atlas_cols) as f32;
+                            // A celula tem 8x8 px no atlas e o glifo ocupa 5x7 px no canto superior esquerdo.
                             let u0 = cell_col / cols;
                             let v0 = cell_row / rows;
-                            let u1 = (cell_col + 1.0) / cols;
-                            let v1 = (cell_row + 1.0) / rows;
+                            let u1 = (cell_col + GLYPH_W / 8.0) / cols;
+                            let v1 = (cell_row + GLYPH_H / 8.0) / rows;
                             let gw = GLYPH_W * ts;
                             let gh = GLYPH_H * ts;
                             quad(
@@ -448,8 +451,9 @@ mod tests {
         canvas.draw_rect(0.0, 0.0, 100.0, 50.0, [1.0, 0.0, 0.0, 1.0]);
         canvas.draw_text(10.0, 10.0, "AB", 1.0, [1.0, 1.0, 1.0, 1.0], TextAlign::Left);
         let verts = canvas.to_vertices(640.0, 480.0, 16, 6);
-        // Rect (4 verts) + 2 glifos (8 verts) = 12 verts x 8 floats.
-        assert_eq!(verts.len(), 12 * 8);
+        // Rect (6 verts) + 2 glifos (12 verts) = 18 verts x 8 floats.
+        assert_eq!(verts.len(), 18 * 8);
+        assert_eq!((verts.len() / 8) % 3, 0);
         // NDC dentro de [-1, 1].
         for chunk in verts.chunks_exact(8) {
             assert!((-1.0001..=1.0001).contains(&chunk[0]));

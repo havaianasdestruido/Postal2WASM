@@ -94,8 +94,21 @@ que o jogo realmente desenha (e não só que o loop de frames roda).
 
 Checklist e critérios de aceite: `PHASES.md` (Phase 06).
 
-## Conteúdo planejado (phases 07–09)
+## Entregue na Fase 07 (Áudio, input base e loop do jogo)
 
-- `src/audio.rs` — Web Audio API (Phase 07)
-- `src/input.rs` — Pointer Lock, teclado, mouse, gamepad completos (Phase 07;
-  `src/renderer/input.rs` já cobre o movimento/mouse look da câmera)
+Documentação detalhada: [`docs/input-audio-loop.md`](../docs/input-audio-loop.md).
+
+- `src/audio/` — subsistema de áudio Web Audio API + `AudioWorklet` (ADR-007, sem `SharedArrayBuffer`):
+  - `uax.rs` — decode de pacotes `.uax` (`UPackage` `Sound`), RIFF WAV PCM/Float e IMA/MS ADPCM, mais sintetizador procedural de SFX.
+  - `ogg.rs` — demuxer RFC 3533 Ogg (`OggS` + CRC-32), parser de headers/comentários Vorbis (`LOOPSTART`/`LOOPLENGTH`/`LOOPEND`) e gerador procedural de música `.ogg` em loop contínuo.
+  - `spatial.rs` — áudio 3D posicional UE2 (pan equal-power, rolloff quadrático, sombra traseira, low-pass por distância, oclusão geométrica por BSP) e reverb de zona `I3DL2Listener` (`ZoneReverbPreset` + `SchroederReverb`).
+  - `mixer.rs` — `AudioEngine` em Rust puro (32 vozes, `ESoundSlot`/`bNoOverride`, categorias `SFX`/`Voice`/`Music`, `PlayFlashbangSound`, música `.ogg` com fade-in/out e `PlayMusicAttenuate`).
+  - `webaudio.rs` (`wasm32`) — `WebAudioBackend` registrando `AudioWorkletProcessor` via `Blob` URL + fallback Web Audio graph e `decode_audio_data` para `.ogg` Vorbis comprimido.
+- `src/input/` — mapeamento físico `KeyboardEvent.code` independente de idioma → `EInputKey` (`0x00..=0xFF`), bindings WASD padrão em `DEFAULT_USER_INI`, Pointer Lock + `movementX/Y` cru, `MouseSensitivity` e `bInvertMouse`, injeção em `PlayerInput`/`PlayerController`, captura de teclas do navegador e `Keyboard Lock API` em fullscreen.
+- `src/gameloop.rs` — `FixedStepClock` (tick fixo `30`/`60 Hz` via `?tick=30|60`, clamp de abas em background e interpolação `alpha` linear + menor arco angular).
+- `src/game.rs` — simulação first-person jogável (`PlayableWorld`: andar, correr/caminhar, agachar, pular, mirar, atirar com Pistola/Escopeta/Pá, recarregar, interagir com rádio `.ogg` 3D e menu `Esc`).
+
+## Conteúdo planejado (phases 08–09)
+
+- Gameplay completo do Postal 2 (IA/NPCs, inventário completo, missões Seg–Sex, gore/ragdoll) — Phase 08
+- Persistência em OPFS/IndexedDB, save/load no navegador e polimento/mods — Phase 09
