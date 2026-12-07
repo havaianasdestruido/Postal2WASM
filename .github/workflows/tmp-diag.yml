@@ -1,0 +1,15 @@
+name: tmp-diag
+on:
+  workflow_dispatch:
+  push:
+    branches: [ arena/13bc0159-postal2wasm ]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo check (host)
+        run: |
+          cd runtime
+          cargo check --all-targets --message-format=short 2>&1 | tail -160
