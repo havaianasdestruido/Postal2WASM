@@ -26,9 +26,15 @@
 //! O runtime de verdade (audio, input completo, save game) e implementado
 //! nas Phases 07-09 sobre este mesmo projeto (veja docs/adr/ADR-002).
 
+pub mod audio;
+pub mod browser_input;
 pub mod hud;
+pub mod input;
+pub mod loop_timing;
 pub mod metrics;
 pub mod package;
+pub mod player;
+pub mod player_camera;
 pub mod renderer;
 pub mod shapes;
 pub mod sizing;
@@ -48,7 +54,7 @@ use wasm_bindgen::prelude::*;
 /// caminho legado. Valor = fase entregue (6 = renderer WebGPU).
 #[no_mangle]
 pub extern "C" fn postal2_runtime_version() -> u32 {
-    6
+    7
 }
 
 /// Ponto de entrada chamado pelo loader depois do `init` do wasm-bindgen.
@@ -67,7 +73,7 @@ mod tests {
     use super::postal2_runtime_version;
 
     #[test]
-    fn runtime_version_is_bumped_for_phase_06() {
-        assert_eq!(postal2_runtime_version(), 6);
+    fn runtime_version_is_bumped_for_phase_07() {
+        assert_eq!(postal2_runtime_version(), 7);
     }
 }

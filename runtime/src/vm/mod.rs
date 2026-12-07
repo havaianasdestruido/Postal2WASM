@@ -10,6 +10,8 @@ pub mod compiler;
 pub mod console;
 pub mod exec;
 pub mod ini;
+pub mod audio_natives;
+pub mod input_bridge;
 pub mod int_loc;
 pub mod lexer;
 pub mod natives;
@@ -87,6 +89,14 @@ pub struct VirtualMachine {
     pub screen_width: i32,
     pub screen_height: i32,
     pub is_fullscreen: bool,
+    /// Mixer de audio (Fase 07). `None` ate o boot criar o grafo.
+    pub audio: Option<crate::audio::AudioEngine>,
+    /// Catalogo de sons do VFS (`PlaySound` -> asset).
+    pub audio_catalog: crate::audio::decode::SoundCatalog,
+    /// Sons pedidos por script (diagnostico/teste quando nao ha backend).
+    pub audio_requests: Vec<String>,
+    /// Eventos de musica pedidos por script (diagnostico/teste).
+    pub music_requests: Vec<String>,
     pub(crate) call_depth: usize,
 }
 
@@ -126,6 +136,10 @@ impl VirtualMachine {
             screen_width: 1280,
             screen_height: 720,
             is_fullscreen: false,
+            audio: None,
+            audio_catalog: crate::audio::decode::SoundCatalog::new(),
+            audio_requests: Vec::new(),
+            music_requests: Vec::new(),
             call_depth: 0,
         };
         vm.load_builtin_stubs();

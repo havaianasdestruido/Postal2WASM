@@ -1264,26 +1264,8 @@ impl NativeRegistry {
             });
         }
 
-        // Audio / Musica
-        self.register("Actor", "PlayMusic", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
-        });
-        self.register("Actor", "PlayMusicAttenuate", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
-        });
-        self.register("Actor", "StopMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        self.register("Actor", "StopAllMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        for snd in [
-            "PlaySound",
-            "PlayFlashbangSound",
-            "PlayOwnedSound",
-            "DemoPlaySound",
-        ] {
-            self.register("Actor", snd, |_, _, _, _| Ok(NativeOutcome::void()));
-        }
-        self.register("Actor", "GetSoundDuration", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Float(0.25)))
-        });
+        // Audio / Musica (Fase 07): implementacao real em `vm::audio_natives`,
+        // registrada no fim de `register_all` para sobrescrever stubs.
 
         // Trace / HurtRadius / Visibilidade
         self.register("Actor", "Trace", |vm, _, this, args| {
@@ -2213,6 +2195,8 @@ impl NativeRegistry {
             set_out(args, 1, UValue::Int(vm.screen_height));
             Ok(NativeOutcome::void())
         });
+        // Fase 07: sobrescreve os stubs de audio com o mixer real.
+        crate::vm::audio_natives::register_audio_natives(self);
     }
 }
 

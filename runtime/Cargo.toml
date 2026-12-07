@@ -25,6 +25,28 @@ wasm-bindgen-futures = "=0.4.80"
 js-sys = "=0.3.107"
 web-sys = { version = "=0.3.107", features = [
     "console",
+    # Fase 07: Web Audio API + AudioWorklet (audio/webaudio.rs).
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextOptions",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioListener",
+    "AudioNode",
+    "AudioParam",
+    "AudioWorklet",
+    "AudioWorkletNode",
+    "BaseAudioContext",
+    "Blob",
+    "BlobPropertyBag",
+    "ConvolverNode",
+    "DistanceModelType",
+    "GainNode",
+    "PannerNode",
+    "PanningModelType",
+    "Url",
+    # Renderer/input/boot.
     "CanvasRenderingContext2d",
     "Document",
     "Element",
@@ -38,6 +60,7 @@ web-sys = { version = "=0.3.107", features = [
     "MouseEvent",
     "Navigator",
     "ResizeObserver",
+    "WheelEvent",
     "Window",
 ] }
 wgpu = { version = "=30.0.2", default-features = false, features = [
