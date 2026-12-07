@@ -3,8 +3,19 @@
 [1m[92m      Adding[0m console_error_panic_hook v0.1.6 [1m[33m(available: v0.1.7)[0m
 [1m[92m      Adding[0m wgpu v30.0.2 [1m[33m(available: v31.0.1)[0m
 [1m[92m    Checking[0m postal2-runtime v0.0.0 (/home/runner/work/Postal2WASM/Postal2WASM/runtime)
-src/audio/bridge.rs:779:10: [1m[91merror[E0063][0m: missing field `crc_errors` in initializer of `OggInfo`: missing `crc_errors`
-src/loop/clock.rs:229:30: [1m[91merror[E0308][0m: mismatched types: expected `f32`, found `f64`
-[1m[91merror[0m: could not compile `postal2-runtime` (lib) due to 2 previous errors
-[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `postal2-runtime` (lib test) due to 2 previous errors
+src/player/session.rs:180:5: [1m[33mwarning[0m: field `looked_up_weapon` is never read
+src/input/keys.rs:21:15: [1m[33mwarning[0m: associated constant `LEFTMouse` should have an upper case name: help: convert the identifier to upper case: `LEFTMOUSE`
+src/input/keys.rs:22:15: [1m[33mwarning[0m: associated constant `RIGHTMouse` should have an upper case name: help: convert the identifier to upper case: `RIGHTMOUSE`
+src/input/keys.rs:24:15: [1m[33mwarning[0m: associated constant `MIDDLEMouse` should have an upper case name: help: convert the identifier to upper case: `MIDDLEMOUSE`
+[1m[33mwarning[0m: `postal2-runtime` (lib) generated 4 warnings
+tests/phase07_gameplay_headless.rs:747:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:748:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:750:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:751:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:752:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:753:5: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+tests/phase07_gameplay_headless.rs:754:34: [1m[91merror[E0425][0m: cannot find value `raw` in this scope: not found in this scope
+[1m[33mwarning[0m: `postal2-runtime` (lib test) generated 4 warnings (4 duplicates)
+tests/phase07_gameplay_headless.rs:648:10: [1m[91merror[E0061][0m: this method takes 4 arguments but 5 arguments were supplied
+tests/phase07_gameplay_headless.rs:652:10: [1m[91merror[E0061][0m: this method takes 4 arguments but 5 arguments were supplied
+[1m[91merror[0m: could not compile `postal2-runtime` (test "phase07_gameplay_headless") due to 9 previous errors
