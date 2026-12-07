@@ -782,6 +782,7 @@ fn info_from_container(payload: &[u8]) -> Option<crate::audio::codec::OggInfo> {
         duration_seconds: frames as f32 / rate as f32,
         page_count: 0,
         has_loop_tags: false,
+        crc_errors: 0,
     })
 }
 

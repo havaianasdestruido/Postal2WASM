@@ -226,7 +226,7 @@ impl GameClock {
             steps,
             alpha: if resumed { 1.0f32 } else { alpha },
             simulated_seconds: steps as f32 / self.tick_hz,
-            dropped_seconds: dt - steps as f64 * tick,
+            dropped_seconds: (dt - steps as f64 * tick) as f32,
             resumed,
         }
     }
