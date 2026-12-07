@@ -15,7 +15,7 @@
 //! navegador (loop fixo).
 
 use crate::renderer::math::{vec3, Vec3};
-use crate::vm::value::{get_axes, rotator_axes};
+use crate::vm::value::rotator_axes;
 
 /// Estado fisico do `Pawn` (`EPhysics` do UE2, subconjunto usado no SP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -27,7 +27,6 @@ use crate::audio::codec::{silent_fallback, synth_beep, AudioCodec, AudioError, P
 use crate::audio::mixer::{
     distance, AudioCategory, MixCommand, Mixer, ReverbPreset, SoundBank, SoundEntry, SpatialMode,
 };
-use crate::package::PackageError;
 use crate::renderer::math::Vec3;
 use crate::vfs::Vfs;
 use crate::vm::value::UValue;
@@ -617,7 +616,7 @@ pub fn decode_object_from_vfs(
             info.duration_seconds
         )));
     }
-    let sound = crate::package::objects::SoundData::parse(raw)?;
+    let sound = crate::package::objects::SoundData::parse(export_bytes)?;
     // Vorbis delegado: decodifica o `.ogg` para metadados.
     let codec = AudioCodec::from_tag(&sound.format_tag);
     if matches!(codec, AudioCodec::Vorbis) {
@@ -728,9 +727,9 @@ pub fn decode_object_for_browser(
             {
                 bridge.register_browser_decoded(
                     asset,
-                    info.0,
-                    info.1,
-                    info.2,
+                    info.sample_rate,
+                    info.channels,
+                    info.duration_seconds,
                 );
             }
             bridge.store_raw_asset(asset, sound.payload.clone());
@@ -768,7 +767,7 @@ fn browser_playable_payload(payload: &[u8]) -> Option<Vec<u8>> {
 
 /// Metadados `(sample_rate, channels, duration)` de um container sem decoder
 /// no host (fallback do `.wav` cru).
-fn info_from_container(payload: &[u8]) -> Option<(u32, u16, f32)> {
+fn info_from_container(payload: &[u8]) -> Option<crate::audio::codec::OggInfo> {
     if payload.len() < 44 || &payload[0..4] != b"RIFF" {
         return None;
     }
@@ -777,7 +776,13 @@ fn info_from_container(payload: &[u8]) -> Option<(u32, u16, f32)> {
     let bits = u16::from_le_bytes([payload[34], payload[35]]).max(8) as u32;
     let data_bytes = (payload.len().saturating_sub(44)) as u32;
     let frames = data_bytes / (channels as u32 * (bits / 8).max(1));
-    Some((rate, channels, frames as f32 / rate as f32))
+    Some(crate::audio::codec::OggInfo {
+        sample_rate: rate,
+        channels,
+        duration_seconds: frames as f32 / rate as f32,
+        page_count: 0,
+        has_loop_tags: false,
+    })
 }
 
 /// Conveniencia: sintetiza um beep (debug de audio no navegador).

@@ -124,7 +124,7 @@ impl PlayerInputState {
 ///
 /// E o mesmo calculo do `.uc`, incluindo o `SmoothMouse` do
 /// `MouseConfig` (damping/smoothing).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ProcessedInput {
     pub a_forward: f32,
     pub a_strafe: f32,
@@ -397,8 +397,10 @@ impl InputSource {
                     if !self.held_keys.insert(key) {
                         continue;
                     }
-                    for action in self.bindings.actions_for(key) {
-                        self.press_action(&action, &mut execs);
+                    // Copia a lista: `press_action` empresta `&mut self`.
+                    let actions = self.bindings.actions_for(key).to_vec();
+                    for action in &actions {
+                        self.press_action(action, &mut execs);
                     }
                 }
                 InputEvent::Key {
@@ -409,8 +411,9 @@ impl InputSource {
                     if !self.held_keys.remove(&key) {
                         continue;
                     }
-                    for action in self.bindings.actions_for(key) {
-                        self.release_action(&action);
+                    let actions = self.bindings.actions_for(key).to_vec();
+                    for action in &actions {
+                        self.release_action(action);
                     }
                 }
                 InputEvent::Mouse {
@@ -421,8 +424,9 @@ impl InputSource {
                     if !self.held_mouse.insert(code) {
                         continue;
                     }
-                    for action in self.bindings.actions_for(button.input_key()) {
-                        self.press_action(&action, &mut execs);
+                    let actions = self.bindings.actions_for(button.input_key()).to_vec();
+                    for action in &actions {
+                        self.press_action(action, &mut execs);
                     }
                 }
                 InputEvent::Mouse {
@@ -433,8 +437,9 @@ impl InputSource {
                     if !self.held_mouse.remove(&code) {
                         continue;
                     }
-                    for action in self.bindings.actions_for(button.input_key()) {
-                        self.release_action(&action);
+                    let actions = self.bindings.actions_for(button.input_key()).to_vec();
+                    for action in &actions {
+                        self.release_action(action);
                     }
                 }
                 InputEvent::Wheel { delta } => self.look.add_wheel(delta),

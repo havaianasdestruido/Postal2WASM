@@ -622,7 +622,7 @@ mod tests {
         let mut payload = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00".to_vec();
         payload.extend_from_slice(b"\x00\x00\x00\x00data\x04\x00\x00\x00");
         payload.extend_from_slice(&1000i16.to_le_bytes());
-        payload.extend_from_slice(&-1000i16.to_le_bytes());
+        payload.extend_from_slice(&(-1000i16).to_le_bytes());
         let data = SoundData {
             format_tag: "PCM".to_string(),
             sample_rate: 8000,
@@ -674,7 +674,7 @@ mod tests {
     fn stereo_pcm_interleaves_channels() {
         let mut payload = Vec::new();
         payload.extend_from_slice(&5000i16.to_le_bytes());
-        payload.extend_from_slice(&-5000i16.to_le_bytes());
+        payload.extend_from_slice(&(-5000i16).to_le_bytes());
         let data = SoundData {
             format_tag: "PCM".to_string(),
             sample_rate: 22050,

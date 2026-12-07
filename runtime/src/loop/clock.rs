@@ -224,7 +224,7 @@ impl GameClock {
         let alpha = (self.accumulator / tick).clamp(0.0, 1.0) as f32;
         FrameSteps {
             steps,
-            alpha: if resumed { 1.0 } else { alpha },
+            alpha: if resumed { 1.0f32 } else { alpha },
             simulated_seconds: steps as f32 / self.tick_hz,
             dropped_seconds: dt - steps as f64 * tick,
             resumed,

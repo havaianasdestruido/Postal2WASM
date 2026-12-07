@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(MouseButton::from_dom(1), Some(MouseButton::Middle));
         assert_eq!(MouseButton::from_dom(9), None);
         assert_eq!(MouseButton::Left.input_key(), InputKey::LEFTMouse);
-        assert_eq!(MouseButton::Forward.input_key(), InputInputKey::MOUSE5);
+        assert_eq!(MouseButton::Forward.input_key(), InputKey::MOUSE5);
     }
 
     #[test]

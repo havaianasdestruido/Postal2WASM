@@ -23,11 +23,10 @@
 //! (posicao/rotador do tick atual e do anterior) para o render interpolar
 //! sem "dessincronia".
 use crate::audio::bridge::{AudioBridge, PlaySoundRequest, SoundSlot};
-use crate::audio::mixer::AudioCategory;
 use crate::player::movement::{step_player, MovementConfig, MoveInputs, PlayerBody, WorldCollider};
 use crate::player::shooting::{
-    look_direction, pick_assist_target, ray_aabb, shot_direction, trace_shot, AimState, AimTarget,
-    FireMode, ImpactKind, ShotHit, ShotTarget, WeaponState, WeaponView,
+    look_direction, pick_assist_target, shot_direction, trace_shot, AimState, AimTarget, ImpactKind,
+    ShotHit, ShotTarget, WeaponState, WeaponView,
 };
 use crate::renderer::math::{vec3, vec3_add, vec3_scale, vec3_sub, Vec3};
 use crate::renderer::scene::Aabb;
@@ -314,7 +313,7 @@ impl PlayerSession {
         inputs: &crate::input::inject::ProcessedInput,
         jump: bool,
         world: &dyn WorldCollider,
-        audio: Option<&mut AudioBridge>,
+        mut audio: Option<&mut AudioBridge>,
         fire_pressed: bool,
         fire_held: bool,
         dt: f32,

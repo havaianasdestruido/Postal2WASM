@@ -292,9 +292,9 @@ impl Voice {
                 occluded,
                 ..
             } => {
-                let dist = distance(listener, position);
+                let dist = distance(listener, *position);
                 let att = distance_attenuation(dist, (*radius).max(1.0));
-                let occlusion = if occluded { 0.65 } else { 1.0 };
+                let occlusion = if *occluded { 0.65 } else { 1.0 };
                 *volume * att * occlusion
             }
         };
@@ -675,7 +675,7 @@ impl Mixer {
             let pan = match &v.spatial {
                 SpatialMode::Flat => 0.0,
                 SpatialMode::Positional { position, .. } => {
-                    stereo_pan(listener.position, listener.yaw, position)
+                    stereo_pan(listener.position, listener.yaw, *position)
                 }
             };
             updates.push(MixCommand::Update {

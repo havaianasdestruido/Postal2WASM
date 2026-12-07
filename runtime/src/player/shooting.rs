@@ -306,7 +306,7 @@ pub struct AimTarget {
 
 /// Direcao de olhar do rotador UE2 (pitch, yaw) em espaco UE2.
 pub fn look_direction(pitch: i32, yaw: i32) -> Vec3 {
-    let (x, y, _) = crate::vm::value::rotator_axes(pitch, yaw, 0);
+    let (x, ..) = crate::vm::value::rotator_axes(pitch, yaw, 0);
     vec3_normalize([x.0, x.1, x.2])
 }
 

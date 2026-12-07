@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::audio::bridge::with_bridge;
+use crate::renderer::math::Vec3;
 use crate::vfs::{Vfs, VfsLayer};
 
 use super::console::execute_console_command;
@@ -2479,11 +2480,14 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 /// Localizacao do actor `this` (para espacializar o som).
-fn actor_location(vm: &VirtualMachine, this: ObjectId) -> (f32, f32, f32) {
-    vm.get_object_property(this, "Location")
+/// `Location` do actor ja no `Vec3` (`[f32; 3]`) que a ponte de audio usa.
+fn actor_location(vm: &VirtualMachine, this: ObjectId) -> Vec3 {
+    let (x, y, z) = vm
+        .get_object_property(this, "Location")
         .as_ref()
         .map(UValue::as_vector)
-        .unwrap_or((0.0, 0.0, 0.0))
+        .unwrap_or((0.0, 0.0, 0.0));
+    [x, y, z]
 }
 
 /// Implementacao comum de `PlaySound`/`PlayOwnedSound`/`PlayFlashbangSound`.
