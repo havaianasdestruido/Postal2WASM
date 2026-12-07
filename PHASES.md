@@ -185,12 +185,14 @@ em OPFS fica para a Phase 09.
 
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
-- [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
-- [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
-- [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
+- [x] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
+- [x] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
+- [x] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
 - [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
-- [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
-- [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+- [x] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
+- [x] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+
+**Entregue:** `runtime/src/audio/` (modelo puro de mix/categorias/3D/reverb por zona + `synth.rs` com os WAVs procedurais da demo + `web.rs`, só `wasm32`, com o grafo Web Audio: `PannerNode` HRTF 3D, `ConvolverNode` com impulso sintetizado por zona, bus por categoria SFX/Voz/Música/UI, `AudioWorklet` limiter via Blob URL e música em loop; decodificação de `.ogg`/`.wav` via `decodeAudioData`), `runtime/src/input.rs` (`EInputKey` estilo UE2, binds WASD padrão por `KeyboardEvent.code`, `PlayerInputFrame` com `aForward`/`aStrafe`/`aTurn`/`aLookUp`/`bFire`... e injeção via `VirtualMachine::inject_player_input`), `runtime/src/gameloop.rs` (`FixedLoop`: tick fixo 60 Hz padrão / `?tick=30`, acumulador com clamp anti-espiral e alfa de interpolação), `runtime/src/pawn.rs` (física do pawn: gravidade, pulo, agachar, correr), `runtime/src/launch.rs` (opções de query: `?tick=30&sens=64&inverty=1&mute=1&nosound=1&music=0.5`) e o wiring em `app.rs` (tiro com raio + partículas + som + flash, passos, pulo/aterrissagem, troca de arma pela roda, HUD com arma/dicas, `Keyboard Lock` best-effort, globals `__POSTAL2_INPUT__`/`__POSTAL2_AUDIO__` para testes). Testes: unitários nos módulos puros + `runtime/tests/phase07_input_audio_loop.rs` (loop fixo, input→PlayerInput na VM headless, pawn, modelo de áudio e WAVs). Detalhes e limites de captura de teclas em `docs/phase07.md`; decisões em `docs/adr/ADR-008.md`.
 
 **Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
 

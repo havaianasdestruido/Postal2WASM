@@ -1953,6 +1953,62 @@ impl VirtualMachine {
         Ok(())
     }
 
+    /// Phase 07: injeta um frame de entrada no `PlayerInput` do
+    /// `PlayerController` local (teclas -> `EInputKey` -> propriedades
+    /// `aForward`/`aStrafe`/`aTurn`/`aLookUp`/`bFire`... do `PlayerInput`)
+    /// e dispara o evento `PlayerInput(DeltaTime)`, como o motor UE2 faz.
+    ///
+    /// Sem `PlayerController` local (ex.: boot headless sem PC) e no-op.
+    pub fn inject_player_input(
+        &mut self,
+        vfs: &mut Vfs,
+        frame: &crate::input::PlayerInputFrame,
+        axes: &crate::input::InputAxes,
+        dt: f32,
+    ) {
+        let pc = self.local_player_controller;
+        if pc.is_none() {
+            return;
+        }
+        let input_id = self
+            .get_object_property(pc, "PlayerInput")
+            .as_ref()
+            .map(UValue::as_object)
+            .filter(|id| id.is_some());
+        let Some(input_id) = input_id else {
+            return;
+        };
+        // Eixos e botoes estilo UE2.
+        self.set_object_property(input_id, "aForward", UValue::Float(axes.a_forward));
+        self.set_object_property(input_id, "aStrafe", UValue::Float(axes.a_strafe));
+        self.set_object_property(input_id, "aUp", UValue::Float(axes.a_up));
+        self.set_object_property(input_id, "aTurn", UValue::Float(axes.a_turn));
+        self.set_object_property(input_id, "aLookUp", UValue::Float(axes.a_look_up));
+        self.set_object_property(input_id, "bFire", UValue::Bool(axes.b_fire));
+        self.set_object_property(input_id, "bAltFire", UValue::Bool(axes.b_alt_fire));
+        self.set_object_property(input_id, "bJump", UValue::Bool(axes.b_jump));
+        self.set_object_property(input_id, "bDuck", UValue::Bool(axes.b_crouch));
+        self.set_object_property(input_id, "bRun", UValue::Bool(axes.b_sprint));
+        // Bordas de subida deste tick.
+        self.set_object_property(
+            input_id,
+            "bPressedJump",
+            UValue::Bool(frame.pressed.contains(&crate::input::EInputKey::Space)),
+        );
+        self.set_object_property(
+            input_id,
+            "bPressedUse",
+            UValue::Bool(frame.pressed.contains(&crate::input::EInputKey::E)),
+        );
+        self.set_object_property(
+            input_id,
+            "bPressedReload",
+            UValue::Bool(frame.pressed.contains(&crate::input::EInputKey::R)),
+        );
+        // Evento do motor: PlayerInput.PlayerInput(DeltaTime).
+        let _ = self.invoke_optional_event(vfs, input_id, "PlayerInput", &[UValue::Float(dt)]);
+    }
+
     fn advance_latent_state(&mut self, actor_id: ObjectId, dt: f32) {
         let Some(lat) = self
             .heap

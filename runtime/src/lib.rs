@@ -19,16 +19,27 @@
 //!   dinamicas, malhas estaticas e esqueletais (GPU skinning), materiais
 //!   UE2, terreno, particulas, ceu/fog, pos-processamento e HUD Canvas 2D,
 //!   com opcoes de resolucao interna/FOV/VSync/qualidade.
+//! * **Fase 07**: audio (Web Audio + AudioWorklet, 3D posicional, reverb
+//!   por zona, mix por categoria, musica em loop), input completo
+//!   (Pointer Lock + WASD/mouse traduzido para `EInputKey` e injetado no
+//!   `PlayerInput`) e loop de jogo com passo fixo + interpolacao.
 //!
 //! Toda a logica do renderer vive em [`renderer`] em Rust puro (testado no
-//! host); a camada `wgpu` fica gated em `wasm32`.
+//! host); a camada `wgpu` fica gated em `wasm32`. O mesmo vale para audio
+//! ([`audio`]), input ([`input`]), loop ([`gameloop`]) e fisica do pawn
+//! ([`pawn`]): so o backend Web Audio ([`audio::web`]) e `wasm32`.
 //!
-//! O runtime de verdade (audio, input completo, save game) e implementado
-//! nas Phases 07-09 sobre este mesmo projeto (veja docs/adr/ADR-002).
+//! O save game e a persistencia em OPFS entram na Phase 09 sobre este mesmo
+//! projeto (veja docs/adr/ADR-002).
 
+pub mod audio;
+pub mod gameloop;
 pub mod hud;
+pub mod input;
+pub mod launch;
 pub mod metrics;
 pub mod package;
+pub mod pawn;
 pub mod renderer;
 pub mod shapes;
 pub mod sizing;
@@ -45,10 +56,10 @@ use wasm_bindgen::prelude::*;
 ///
 /// Mantida para o caminho legado do loader (instancia sem glue wasm-bindgen).
 /// O loader novo chama `postal2_start` via glue; a versao e logada apenas no
-/// caminho legado. Valor = fase entregue (6 = renderer WebGPU).
+/// caminho legado. Valor = fase entregue (7 = audio + input + loop do jogo).
 #[no_mangle]
 pub extern "C" fn postal2_runtime_version() -> u32 {
-    6
+    7
 }
 
 /// Ponto de entrada chamado pelo loader depois do `init` do wasm-bindgen.
