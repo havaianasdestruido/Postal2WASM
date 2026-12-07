@@ -11,16 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: cargo check (host)
+        with:
+          targets: wasm32-unknown-unknown
+      - name: host tests
         run: |
           cd runtime
-          cargo check --all-targets --message-format=short > /tmp/check.log 2>&1 || true
-          tail -300 /tmp/check.log
+          cargo test --lib --tests --message-format=short > /tmp/test.log 2>&1 || true
+          tail -120 /tmp/test.log
+      - name: wasm32 check
+        run: |
+          cd runtime
+          cargo check --target wasm32-unknown-unknown --message-format=short > /tmp/wasm.log 2>&1 || true
+          tail -120 /tmp/wasm.log
       - name: publish log to branch
         run: |
-          cp /tmp/check.log ./ci-diag.log
+          { echo "=== HOST TESTS ==="; cat /tmp/test.log; echo "=== WASM32 CHECK ==="; cat /tmp/wasm.log; } > ./ci-diag.log
           git config user.name "ci-diag"
           git config user.email "ci-diag@example.com"
           git add ci-diag.log
-          git commit -m "ci-diag: cargo check log" || true
+          git commit -m "ci-diag: test + wasm32 log" || true
           git push || true
