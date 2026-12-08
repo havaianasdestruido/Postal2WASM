@@ -30,9 +30,13 @@ jobs:
           grep -E "^src.*error|^error" /tmp/wasm.log | head -40
       - name: publish log to branch
         run: |
-          { echo "=== HOST TESTS ==="; grep -E "^(test result|error|failures:)|^---- " /tmp/test.log; grep -A4 "^---- " /tmp/test.log | head -80; echo "=== WASM32 ==="; grep -E "^src|^error" /tmp/wasm.log; } > ./ci-diag.log
+          { echo "=== HOST TESTS ==="; echo "run: $GITHUB_RUN_ID @ $GITHUB_SHA"; grep -E "^(test result|error|failures:)|^---- " /tmp/test.log; grep -A4 "^---- " /tmp/test.log | head -80; echo "=== WASM32 ==="; grep -E "^src|^error" /tmp/wasm.log; } > ./ci-diag.log
           git config user.name "ci-diag"
           git config user.email "ci-diag@example.com"
           git add ci-diag.log
           git commit -m "ci-diag: resultado completo" || true
-          git push || true
+          # O push pode ser rejeitado se a branch andou: rebase e tenta de novo.
+          for i in 1 2 3; do
+            if git push origin HEAD:${GITHUB_REF_NAME}; then break; fi
+            git pull --rebase origin ${GITHUB_REF_NAME} || true
+          done
