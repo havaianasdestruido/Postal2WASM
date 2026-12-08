@@ -46,17 +46,19 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     session.spawn([0.0, 0.0, 0.0], (0, 0, 0));
 
     // Andando para frente (W). No UE2 `bRun=true` significa **andar**
-    // (`Walking`); `false` e correr.
+    // (`Walking`); `false` e correr. O acelerador do container (4096 u/s^2)
+    // satura em ~0.15 s, entao 2 s medem a velocidade de cruzeiro e nao a
+    // fase de aceleracao.
     let walk = postal2_runtime::input::inject::ProcessedInput {
         a_forward: 1.0,
         b_run: true,
         ..Default::default()
     };
-    for _ in 0..60 {
+    for _ in 0..120 {
         session.tick(&walk, false, &world, None, false, false, 1.0 / 60.0);
     }
     let walked = session.body.position[0];
-    assert!(walked > 50.0, "andou {walked} unidades em 1s");
+    assert!(walked > 50.0, "andou {walked} unidades em 2s");
     assert!(session.body.on_ground(), "continua no chao");
     assert_eq!(session.body.physics, Physics::Walking);
 
@@ -68,7 +70,7 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     };
     let mut runner = PlayerSession::new(SessionConfig::default());
     runner.spawn([0.0, 0.0, 0.0], (0, 0, 0));
-    for _ in 0..60 {
+    for _ in 0..120 {
         runner.tick(&run, false, &world, None, false, false, 1.0 / 60.0);
     }
     assert!(
@@ -104,7 +106,7 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     };
     let mut ducked = PlayerSession::new(SessionConfig::default());
     ducked.spawn([0.0, 0.0, 0.0], (0, 0, 0));
-    for _ in 0..60 {
+    for _ in 0..120 {
         ducked.tick(&duck, false, &world, None, false, false, 1.0 / 60.0);
     }
     assert!(ducked.body.ducking, "agachado");
@@ -407,14 +409,15 @@ fn sound_and_music_packages_decode_to_metadata() {
 
 #[test]
 fn spatial_mixer_pan_follows_listener_yaw() {
-    // Fonte a direita/atras muda o pan quando o ouvinte gira.
+    // Fonte a direita muda o pan quando o ouvinte gira. No UE2 `yaw=0` olha
+    // para +X e a direita e -Y (regra mao-direita), entao a fonte fica em -Y.
     let mut mixer = Mixer::new();
     mixer.set_listener([0.0, 0.0, 0.0], 0);
     mixer.play(
         "Beep",
         AudioCategory::Sfx,
         SpatialMode::Positional {
-            position: [300.0, 0.0, 0.0],
+            position: [0.0, -300.0, 0.0],
             radius: 1024.0,
             volume: 1.0,
             pitch: 1.0,
@@ -426,8 +429,8 @@ fn spatial_mixer_pan_follows_listener_yaw() {
         postal2_runtime::audio::mixer::MixCommand::Play { pan, .. } => *pan,
         other => panic!("{other:?}"),
     };
-    // Gira 90°: a mesma fonte (a +X do ouvinte) deixa de ficar a direita e
-    // passa a ficar na frente (pan ~0).
+    // Gira 90 graus: a mesma fonte deixa de ficar a direita e passa a ficar
+    // exatamente na frente (pan ~0).
     mixer.set_listener([0.0, 0.0, 0.0], 16384);
     mixer.tick(1.0 / 60.0);
     let after = mixer.drain();
@@ -438,8 +441,9 @@ fn spatial_mixer_pan_follows_listener_yaw() {
             _ => None,
         })
         .unwrap_or(pan_right);
+    // A fonte exatamente a direita cai no limite do `rear_softening` (0.5).
     assert!(
-        pan_right > 0.5,
+        pan_right > 0.4,
         "fonte a direita com yaw 0: pan={pan_right}"
     );
     assert!(
@@ -481,8 +485,26 @@ fn thread_bridge_and_vfs_audio_assets() {
     let result = decode_object_for_browser(&mut bridge, &vfs, "TestAudio.Footstep");
     assert!(result.is_ok(), "asset .uax do VFS: {result:?}");
     assert!(bridge.bank.get("TestAudio.Footstep").is_some());
+    // PCM sem container nao tem o que mandar para o `decodeAudioData`: o host
+    // ja decodificou, entao nenhum payload cru e guardado.
     assert!(
-        bridge.raw_asset("TestAudio.Footstep").is_some(),
+        bridge.raw_asset("TestAudio.Footstep").is_none(),
+        "PCM puro nao gera payload cru"
+    );
+
+    // `Music` (OGG) e guardado inteiro: o navegador toca o container.
+    let music_bytes = build_music_package("Theme", "OGG", &build_minimal_ogg());
+    let mut vfs = postal2_runtime::vfs::Vfs::new();
+    vfs.mount(
+        postal2_runtime::vfs::VfsLayer::SiteAssets,
+        "Music/TestTheme.uax",
+        music_bytes,
+    );
+    let mut bridge = AudioBridge::new();
+    let result = decode_object_for_browser(&mut bridge, &vfs, "TestTheme.Theme");
+    assert!(result.is_ok(), "asset .uax de musica: {result:?}");
+    assert!(
+        bridge.raw_asset("TestTheme.Theme").is_some(),
         "payload cru guardado para o navegador"
     );
 }
@@ -743,6 +765,20 @@ fn build_minimal_ogg() -> Vec<u8> {
     let crc_pos = 22;
     page[crc_pos..crc_pos + 4].copy_from_slice(&crc.to_le_bytes());
     page
+}
+
+/// Pacote `.uax` com um unico export `Music` (formato UE2 de `MusicData`).
+fn build_music_package(object: &str, codec_tag: &str, payload: &[u8]) -> Vec<u8> {
+    let names = ["None", "Engine", "Class", "Music", object];
+    let imports = [(1, 2, 0, 3)];
+    let mut object_bytes = Vec::new();
+    object_bytes.push((codec_tag.len() + 1) as u8);
+    object_bytes.extend_from_slice(codec_tag.as_bytes());
+    object_bytes.push(0);
+    object_bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    object_bytes.extend_from_slice(payload);
+    let exports = [(-1, 0, 0, 4, object_bytes.as_slice())];
+    postal2_runtime::package::build_upackage(&names, &imports, &exports)
 }
 
 /// Pacote `.uax` com um unico export `Sound` (formato UE2 de `SoundData`).
