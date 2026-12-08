@@ -185,14 +185,38 @@ em OPFS fica para a Phase 09.
 
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
-- [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
-- [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
-- [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
+- [x] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
+- [x] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
+- [x] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
 - [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
-- [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
-- [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+- [x] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
+- [x] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
 
 **Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
+
+**Entregue:** `runtime/src/audio/` (`codec` — `.uax` PCM e container OGG com
+CRC32; `mixer` — vozes/prioridade/roubo, volumes por categoria, atenuação por
+`SoundRadius`, pan pelo yaw do ouvinte, `ReverbPreset` por nome de zona, música
+com loop; `bridge` — liga os natives `PlaySound`/`PlayOwnedSound`/`PlayMusic`/
+`StopMusic`/`GetSoundDuration` ao mixer e resolve `AssetRef` → `.uax` no VFS;
+`browser` — grafo `AudioContext` com `StereoPannerNode`, `ConvolverNode`
+(resposta ao impulso sintetizada) e `AudioWorkletNode` limitador; `driver` —
+ciclo por frame e publicação de `__POSTAL2_AUDIO__`); `runtime/src/input/`
+(`keys` — `KeyboardEvent.code` → `EInputKey`; `bindings` — `[Engine.Input]` do
+`User.ini`; `inject` — acumuladores `aBase*/aMouse*`, `ProcessedInput` e
+injeção no `PlayerController`/`PlayerInput`; `browser` — listeners de Pointer
+Lock, teclado, roda e mouse); `runtime/src/loop/clock.rs` (`GameClock` a 30/60
+Hz, teto de passos, descarte de aba em segundo plano, `alpha` de interpolação);
+`runtime/src/player/` (`movement`, `shooting`, `session` — tick =
+física + mira com auto-aim + tiro + sons posicionais e HUD). O `app.rs` roda
+`requestAnimationFrame → GameClock::advance → N × step_fixed → áudio → render`
+e publica `__POSTAL2_PHASE07__`. Testes headless em
+`runtime/tests/phase07_gameplay_headless.rs`. As chaves de áudio/input entram
+no bundle por `scripts/build_site.py` (meta `p2-audio-worklet` para a URL com
+hash do worklet).
+
+Limite conhecido do host: Vorbis não é decodificado em Rust (o navegador faz
+via `decodeAudioData`) — os testes cobrem só o parse do container.
 
 ---
 

@@ -188,6 +188,23 @@ def main() -> int:
             return 1
     for script_asset in assets.get("scripts", []):
         check_hashed_asset(dist_dir, script_asset)
+    # Fase 07: AudioWorklet (o runtime o carrega por `audioWorklet.addModule`).
+    if "audioWorklet" in assets:
+        check_hashed_asset(dist_dir, assets["audioWorklet"])
+        if html_parser.meta_tags.get("p2-audio-worklet") != f"./{assets['audioWorklet']}":
+            print(
+                "Erro: meta[name='p2-audio-worklet'] em index.html nao corresponde a build-info.json",
+                file=sys.stderr,
+            )
+            return 1
+        worklet_text = (dist_dir / assets["audioWorklet"]).read_text(encoding="utf-8")
+        for required in ("registerProcessor", "p2-limiter", "process("):
+            if required not in worklet_text:
+                print(
+                    f"Erro: AudioWorklet sem '{required}' ({assets['audioWorklet']})",
+                    file=sys.stderr,
+                )
+                return 1
 
     # 4. sw.js
     sw_path = dist_dir / "sw.js"

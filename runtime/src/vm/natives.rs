@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::audio::bridge::with_bridge;
+use crate::renderer::math::Vec3;
 use crate::vfs::{Vfs, VfsLayer};
 
 use super::console::execute_console_command;
@@ -1264,25 +1266,77 @@ impl NativeRegistry {
             });
         }
 
-        // Audio / Musica
-        self.register("Actor", "PlayMusic", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
+        // Audio / Musica — ver `runtime/src/audio/bridge.rs` e PHASES.md Fase 07.
+        // Os handlers so traduzem argumentos UE2 -> `AudioBridge`; a mixagem
+        // (3D/atenuação/reverb) e a decodificação vivem em Rust puro.
+        self.register("Actor", "PlaySound", |vm, vfs, this, args| {
+            audio_play(vm, vfs, this, args, false)
         });
-        self.register("Actor", "PlayMusicAttenuate", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
+        self.register("Actor", "PlayOwnedSound", |vm, vfs, this, args| {
+            audio_play(vm, vfs, this, args, false)
         });
-        self.register("Actor", "StopMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        self.register("Actor", "StopAllMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        for snd in [
-            "PlaySound",
-            "PlayFlashbangSound",
-            "PlayOwnedSound",
-            "DemoPlaySound",
-        ] {
-            self.register("Actor", snd, |_, _, _, _| Ok(NativeOutcome::void()));
-        }
-        self.register("Actor", "GetSoundDuration", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Float(0.25)))
+        self.register("Actor", "DemoPlaySound", |vm, vfs, this, args| {
+            audio_play(vm, vfs, this, args, false)
+        });
+        self.register("Actor", "PlayFlashbangSound", |vm, vfs, this, args| {
+            // `PlayFlashbangSound(Sound, optional float OverrideDuration)`:
+            // toca no slot `Interface` (abafa o resto).
+            audio_play(vm, vfs, this, args, true)
+        });
+        self.register("Actor", "PlayMusic", |_, _, _, args| {
+            // `PlayMusic(Song, FadeInTime, optional VolumeOverride, optional bAllowPause)`
+            let song = arg_str(args, 0);
+            let fade = arg_float_default(args, 1, 0.0).max(0.0);
+            let handle = with_bridge(|b| b.play_music(&song, fade, true)).unwrap_or(0);
+            Ok(NativeOutcome::val(UValue::Int(handle)))
+        });
+        self.register("Actor", "PlayMusicAttenuate", |vm, _, this, args| {
+            // `PlayMusicAttenuate(Song, FadeInTime, Volume, Radius, Pitch, ...)`:
+            // a musica toca no bus global e um looping espacial marca o actor.
+            let song = arg_str(args, 0);
+            let fade = arg_float_default(args, 1, 0.0).max(0.0);
+            let volume = arg_float_default(args, 2, 1.0);
+            let radius = arg_float_default(args, 3, 512.0).max(1.0);
+            let pitch = arg_float_default(args, 4, 1.0).max(0.01);
+            let location = actor_location(vm, this);
+            let handle = with_bridge(|b| {
+                let handle = b.play_music(&song, fade, true);
+                if !song.trim().is_empty() && volume > 0.0 {
+                    let request = crate::audio::bridge::PlaySoundRequest {
+                        asset: song.clone(),
+                        slot: crate::audio::bridge::SoundSlot::Ambient,
+                        volume: crate::audio::bridge::normalized_volume(volume),
+                        radius,
+                        pitch,
+                        attenuate: true,
+                        is_none: false,
+                    };
+                    let _ = b.play_sound(&request, location);
+                }
+                handle
+            })
+            .unwrap_or(0);
+            Ok(NativeOutcome::val(UValue::Int(handle)))
+        });
+        self.register("Actor", "StopMusic", |_, _, _, args| {
+            let handle = arg_int(args, 0);
+            let fade = arg_float_default(args, 1, 0.0).max(0.0);
+            with_bridge(|b| b.stop_music(handle, fade));
+            Ok(NativeOutcome::void())
+        });
+        self.register("Actor", "StopAllMusic", |_, _, _, args| {
+            let fade = arg_float_default(args, 0, 0.0).max(0.0);
+            with_bridge(|b| b.stop_all_music(fade));
+            Ok(NativeOutcome::void())
+        });
+        self.register("Actor", "GetSoundDuration", |_, _, _, args| {
+            // `GetSoundDuration(Sound)`: duracao real do banco (0.25 = UE2).
+            let asset = args
+                .first()
+                .and_then(crate::audio::bridge::PlaySoundRequest::asset_path)
+                .unwrap_or_default();
+            let duration = with_bridge(|b| b.sound_duration(&asset)).unwrap_or(0.25);
+            Ok(NativeOutcome::val(UValue::Float(duration)))
         });
 
         // Trace / HurtRadius / Visibilidade
@@ -2423,6 +2477,63 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     } else {
         t == p
     }
+}
+
+/// Localizacao do actor `this` (para espacializar o som).
+/// `Location` do actor ja no `Vec3` (`[f32; 3]`) que a ponte de audio usa.
+fn actor_location(vm: &VirtualMachine, this: ObjectId) -> Vec3 {
+    let (x, y, z) = vm
+        .get_object_property(this, "Location")
+        .as_ref()
+        .map(UValue::as_vector)
+        .unwrap_or((0.0, 0.0, 0.0));
+    [x, y, z]
+}
+
+/// Implementacao comum de `PlaySound`/`PlayOwnedSound`/`PlayFlashbangSound`.
+///
+/// Le os argumentos na ordem do `Actor.uc` do fork, aplica os defaults das
+/// propriedades do actor (`TransientSoundVolume`/`TransientSoundRadius`) e
+/// entrega ao [`crate::audio::bridge`]. Sem a ponte instalada e no-op.
+fn audio_play(
+    vm: &mut VirtualMachine,
+    vfs: &mut Vfs,
+    this: ObjectId,
+    args: &mut [UValue],
+    flashbang: bool,
+) -> Result<NativeOutcome, String> {
+    let _ = vfs;
+    let default_volume = vm
+        .get_object_property(this, "TransientSoundVolume")
+        .map(|v| v.as_float())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.5);
+    let default_radius = vm
+        .get_object_property(this, "TransientSoundRadius")
+        .map(|v| v.as_float())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(512.0);
+    let mut request = crate::audio::bridge::PlaySoundRequest::from_args(
+        args,
+        default_volume,
+        default_radius,
+    );
+    if flashbang {
+        request.slot = crate::audio::bridge::SoundSlot::Interface;
+        request.volume = 1.0;
+    }
+    if request.is_none {
+        return Ok(NativeOutcome::void());
+    }
+    let position = actor_location(vm, this);
+    crate::audio::bridge::emit_sound(&request, position);
+    // Asset ainda sem metadados: entra na fila do `decodeAudioData` do boot
+    // (o app drena `take_pending()` e resolve pelo VFS).
+    let known = with_bridge(|b| b.bank.get(&request.asset).is_some()).unwrap_or(false);
+    if !known {
+        crate::audio::bridge::queue_decode(&request.asset);
+    }
+    Ok(NativeOutcome::void())
 }
 
 fn arg_int(args: &[UValue], i: usize) -> i32 {

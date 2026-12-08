@@ -20,15 +20,32 @@
 //!   UE2, terreno, particulas, ceu/fog, pos-processamento e HUD Canvas 2D,
 //!   com opcoes de resolucao interna/FOV/VSync/qualidade.
 //!
-//! Toda a logica do renderer vive em [`renderer`] em Rust puro (testado no
-//! host); a camada `wgpu` fica gated em `wasm32`.
+//! * **Fase 07**: jogabilidade — audio (`Web Audio` + `AudioWorklet`,
+//!   `decodeAudioData` de `.uax`/`.ogg`, 3D, reverb por zona, musica com
+//!   loop, mixagem por categoria), entrada (Pointer Lock + `movementX/Y`,
+//!   binds WASD -> `EInputKey` -> `PlayerInput`, `Keyboard Lock API`),
+//!   fisica do `Pawn` (andar/correr/agachar/pular), mira/armas/tiro e o
+//!   **loop de tick fixo (30/60 Hz) com render interpolado**.
 //!
-//! O runtime de verdade (audio, input completo, save game) e implementado
-//! nas Phases 07-09 sobre este mesmo projeto (veja docs/adr/ADR-002).
+//! Toda a logica do renderer vive em [`renderer`] em Rust puro (testado no
+//! host); a camada `wgpu` fica gated em `wasm32`. O mesmo vale para audio
+//! ([`audio`]), entrada ([`input`]), jogador ([`player`]) e relogio
+//! ([`game_loop`]) — so as cascas `wasm32` (Web Audio, listeners do DOM,
+//! `requestAnimationFrame`) dependem do navegador.
+//!
+//! O SaveGame persistente entra na Fase 08 e o polimento/performance na 09
+//! (veja docs/adr/ADR-002).
 
+pub mod audio;
+/// O diretorio se chama `loop` (palavra reservada em Rust); o modulo publico
+/// fica em [`game_loop`] para bater com o nome usado em `app.rs`/testes.
+#[path = "loop/mod.rs"]
+pub mod game_loop;
 pub mod hud;
+pub mod input;
 pub mod metrics;
 pub mod package;
+pub mod player;
 pub mod renderer;
 pub mod shapes;
 pub mod sizing;
@@ -45,10 +62,10 @@ use wasm_bindgen::prelude::*;
 ///
 /// Mantida para o caminho legado do loader (instancia sem glue wasm-bindgen).
 /// O loader novo chama `postal2_start` via glue; a versao e logada apenas no
-/// caminho legado. Valor = fase entregue (6 = renderer WebGPU).
+/// caminho legado. Valor = fase entregue (7 = audio + input + tick fixo).
 #[no_mangle]
 pub extern "C" fn postal2_runtime_version() -> u32 {
-    6
+    7
 }
 
 /// Ponto de entrada chamado pelo loader depois do `init` do wasm-bindgen.
@@ -67,7 +84,7 @@ mod tests {
     use super::postal2_runtime_version;
 
     #[test]
-    fn runtime_version_is_bumped_for_phase_06() {
-        assert_eq!(postal2_runtime_version(), 6);
+    fn runtime_version_is_bumped_for_phase_07() {
+        assert_eq!(postal2_runtime_version(), 7);
     }
 }

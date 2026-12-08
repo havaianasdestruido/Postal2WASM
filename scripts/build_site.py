@@ -149,15 +149,32 @@ def main() -> int:
     assets["loader"] = loader_name
     precache_urls.append(f"./{loader_name}")
 
+    # 3b. AudioWorklet do Web Audio (Fase 07) com hash no nome. O runtime
+    #     descobre a URL pelo `<meta name="p2-audio-worklet">`, porque
+    #     `audioWorklet.addModule()` precisa de uma URL estavel e o arquivo
+    #     muda de nome a cada mudanca de conteudo.
+    worklet_meta_tag = ""
+    worklet_src = web_dir / "audio_worklet.js"
+    if worklet_src.is_file():
+        worklet_bytes = worklet_src.read_bytes()
+        worklet_digest = sha256_bytes(worklet_bytes)
+        worklet_name = hashed_filename(Path("audio_worklet.js"), worklet_digest)
+        (out_dir / worklet_name).write_bytes(worklet_bytes)
+        assets["audioWorklet"] = worklet_name
+        precache_urls.append(f"./{worklet_name}")
+        worklet_meta_tag = f'<meta name="p2-audio-worklet" content="./{worklet_name}">\n'
+
     # 4. index.html minimo apontando para loader.<hash>.js e meta p2-wasm
     index_src = web_dir / "index.html"
     if not index_src.is_file():
         print(f"Erro: {index_src} nao encontrado", file=sys.stderr)
         return 1
     index_html = index_src.read_text(encoding="utf-8")
-    if wasm_meta_tag or wasm_glue_meta_tag:
+    if wasm_meta_tag or wasm_glue_meta_tag or worklet_meta_tag:
         index_html = index_html.replace(
-            "</head>", f"{wasm_meta_tag}{wasm_glue_meta_tag}</head>", 1
+            "</head>",
+            f"{wasm_meta_tag}{wasm_glue_meta_tag}{worklet_meta_tag}</head>",
+            1,
         )
     index_html, sub_count = re.subn(
         r'src=(["\'])(?:\./)?loader\.js\1',
