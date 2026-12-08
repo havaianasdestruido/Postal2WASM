@@ -4,7 +4,7 @@ on:
   push:
     branches: [ arena/13bc0159-postal2wasm ]
 permissions:
-  contents: write
+  contents: read
 jobs:
   diag:
     runs-on: ubuntu-latest
@@ -21,22 +21,22 @@ jobs:
       - name: host tests
         run: |
           cd runtime
-          P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests --message-format=short > /tmp/test.log 2>&1 || true
-          grep -E "^(test result|error|warning: unused|failures:)" /tmp/test.log | head -40
+          P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests > /tmp/test.log 2>&1 || true
       - name: wasm32 build
         run: |
           cd runtime
-          cargo check --target wasm32-unknown-unknown --message-format=short > /tmp/wasm.log 2>&1 || true
-          grep -E "^src.*error|^error" /tmp/wasm.log | head -40
-      - name: publish log to branch
+          cargo check --target wasm32-unknown-unknown > /tmp/wasm.log 2>&1 || true
+      - name: collect log
+        if: always()
         run: |
-          { echo "=== HOST TESTS ==="; echo "run: $GITHUB_RUN_ID @ $GITHUB_SHA"; grep -E "^(test result|error|failures:)|^---- " /tmp/test.log; grep -A4 "^---- " /tmp/test.log | head -80; echo "=== WASM32 ==="; grep -E "^src|^error" /tmp/wasm.log; } > ./ci-diag.log
-          git config user.name "ci-diag"
-          git config user.email "ci-diag@example.com"
-          git add ci-diag.log
-          git commit -m "ci-diag: resultado completo" || true
-          # O push pode ser rejeitado se a branch andou: rebase e tenta de novo.
-          for i in 1 2 3; do
-            if git push origin HEAD:${GITHUB_REF_NAME}; then break; fi
-            git pull --rebase origin ${GITHUB_REF_NAME} || true
-          done
+          mkdir -p /tmp/diag
+          { echo "=== HOST TESTS ==="; grep -E "^(test result|error(\[|:)|failures:)|^---- " /tmp/test.log;
+            grep -A6 "^---- " /tmp/test.log | head -120;
+            echo "=== WASM32 (errors + warnings) ==="; grep -E "^(warning|error)" /tmp/wasm.log | sort | uniq -c | head -40; } > /tmp/diag/ci-diag.log
+          cp /tmp/test.log /tmp/wasm.log /tmp/diag/ 2>/dev/null || true
+          cat /tmp/diag/ci-diag.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag-log
+          path: /tmp/diag/
