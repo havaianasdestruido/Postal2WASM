@@ -19,14 +19,18 @@
 //!   dinamicas, malhas estaticas e esqueletais (GPU skinning), materiais
 //!   UE2, terreno, particulas, ceu/fog, pos-processamento e HUD Canvas 2D,
 //!   com opcoes de resolucao interna/FOV/VSync/qualidade.
-//!
-//! Toda a logica do renderer vive em [`renderer`] em Rust puro (testado no
-//! host); a camada `wgpu` fica gated em `wasm32`.
-//!
-//! O runtime de verdade (audio, input completo, save game) e implementado
-//! nas Phases 07-09 sobre este mesmo projeto (veja docs/adr/ADR-002).
+//! * **Fase 07**: subsistema de audio Web Audio API + `AudioWorklet` (`.uax`/`.ogg`,
+//!   audio 3D posicional + oclusao BSP, reverb de zona `I3DL2Listener`, musica `.ogg` em loop
+//!   e categorias `SFX`/`Voice`/`Music`), subsistema de input UE2 (`EInputKey` fisico via
+//!   `KeyboardEvent.code`, WASD padrao, Pointer Lock + `movementX/Y` cru, sensibilidade e
+//!   inversao Y, injecao em `PlayerInput`, `Keyboard Lock API`) e loop fixo de simulacao
+//!   (`30`/`60 Hz` com interpolacao visual `alpha` e resiliencia a abas em background).
 
+pub mod audio;
+pub mod game;
+pub mod gameloop;
 pub mod hud;
+pub mod input;
 pub mod metrics;
 pub mod package;
 pub mod renderer;
@@ -45,16 +49,16 @@ use wasm_bindgen::prelude::*;
 ///
 /// Mantida para o caminho legado do loader (instancia sem glue wasm-bindgen).
 /// O loader novo chama `postal2_start` via glue; a versao e logada apenas no
-/// caminho legado. Valor = fase entregue (6 = renderer WebGPU).
+/// caminho legado. Valor = fase entregue (7 = audio, input base e loop do jogo).
 #[no_mangle]
 pub extern "C" fn postal2_runtime_version() -> u32 {
-    6
+    7
 }
 
 /// Ponto de entrada chamado pelo loader depois do `init` do wasm-bindgen.
 ///
 /// `debug` vem de `?debug`: liga o HUD de FPS/frame time no canvas e os logs
-/// de metricas no console. Sem `?debug` nada e visivel (requisito da Fase 03).
+/// de metricas no console.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn postal2_start(debug: bool) {
@@ -67,7 +71,7 @@ mod tests {
     use super::postal2_runtime_version;
 
     #[test]
-    fn runtime_version_is_bumped_for_phase_06() {
-        assert_eq!(postal2_runtime_version(), 6);
+    fn runtime_version_is_bumped_for_phase_07() {
+        assert_eq!(postal2_runtime_version(), 7);
     }
 }

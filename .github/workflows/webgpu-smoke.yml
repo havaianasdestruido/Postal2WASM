@@ -9,7 +9,7 @@ name: webgpu-smoke
 # log do Actions so e acessivel pela interface web).
 on:
   push:
-    branches: [arena/642daaa6-postal2wasm]
+    branches: [arena/a5660146-postal2wasm]
   workflow_dispatch:
 
 permissions:
@@ -25,11 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout p2unrealscript fork
+        uses: actions/checkout@v4
+        with:
+          repository: havaianasdestruido/p2unrealscript
+          ref: master
+          path: p2script
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Host tests
+        env:
+          P2SCRIPT_DIR: ${{ github.workspace }}/p2script
         run: |
           set +e
           cargo test --manifest-path runtime/Cargo.toml > /tmp/host.txt 2>&1
@@ -96,7 +105,10 @@ jobs:
               }
           }
           EOF
-          cd /tmp/wgslcheck && cargo run -q > /tmp/wgsl.txt 2>&1 || true
+          set +e
+          (cd /tmp/wgslcheck && cargo run -q > /tmp/wgsl.txt 2>&1)
+          echo "WGSL_EXIT=$?" >> /tmp/wgsl.txt
+          set -e
           sed -i 's/\x1b\[[0-9;]*m//g' /tmp/wgsl.txt
           cat /tmp/wgsl.txt
 
@@ -166,7 +178,11 @@ jobs:
 
           const browser = await chromium.launch({ headless: true, args: flags });
           const logs = [];
-          const read = (target, name) => target.evaluate((n) => globalThis[n] ?? null, name);
+          const read = (target, name) =>
+            Promise.race([
+              target.evaluate((n) => globalThis[n] ?? null, name),
+              new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+            ]).catch(() => null);
 
           // Um frame "renderizado" precisa ter luz e variacao de cor: preto
           // (ou cor solida) significa que nada foi desenhado.
@@ -176,8 +192,8 @@ jobs:
             r.capture.meanLuma >= 3 &&
             r.capture.distinctColors >= 6;
 
-          // Cada configuracao roda em uma pagina propria: renavegar uma pagina
-          // que ja tem device WebGPU ativo trava neste Chromium headless.
+          // Cada configuracao roda em uma pagina propria: renavegar ou fechar uma pagina
+          // que tem device WebGPU ativo em Chromium headless + SwiftShader trava o processo GPU!
           const run = async (open, { frames = 30, expectCapture = true } = {}) => {
             let target = null;
             try {
@@ -187,18 +203,13 @@ jobs:
             }
             let metrics = null;
             let capture = null;
-            for (let i = 0; i < 24; i++) {
+            for (let i = 0; i < 36; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               capture = await read(target, '__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
             }
-            let lost = [];
-            try {
-              lost = await target.evaluate(() => globalThis.__LOST__ ?? []);
-            } catch (e) {
-              lost = ['pagina travada'];
-            }
+            const lost = (await read(target, '__LOST__')) ?? [];
             return { metrics, capture, lost };
           };
 
@@ -225,32 +236,57 @@ jobs:
           {
             const target = await load('offscreen=1')();
             let metrics = null;
-            for (let i = 0; i < 20; i++) {
+            for (let i = 0; i < 24; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               if (metrics && metrics.frames > 20) break;
             }
             await target.setViewportSize({ width: 1024, height: 640 });
-            for (let i = 0; i < 20; i++) {
+            let capture = null;
+            for (let i = 0; i < 36; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
-              if (metrics && metrics.width === 1024) break;
+              capture = await read(target, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.width === 1024 && capture) break;
             }
             results.resized = {
               metrics,
-              capture: await read(target, '__POSTAL2_CAPTURE__'),
-              lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
+              capture,
+              lost: (await read(target, '__LOST__')) ?? [],
             };
           }
 
           results.low = await run(load('offscreen=1&quality=low'));
           results.supersampled = await run(load('offscreen=1&res=2&fov=110&msaa=4&bloom=1'));
+
+          // Fase 07: testa clique de usuario (destrava AudioWorklet/WebAudio), tick fixo (30 Hz) e WASD.
+          {
+            const target = await load('offscreen=1&tick=30&debug')();
+            await target.mouse.click(400, 300);
+            await target.keyboard.down('KeyW');
+            await target.keyboard.press('Space');
+            let metrics = null;
+            let capture = null;
+            for (let i = 0; i < 36; i++) {
+              await target.waitForTimeout(500);
+              metrics = await read(target, '__POSTAL2_METRICS__');
+              capture = await read(target, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > 25 && metrics.totalTicks > 10 && capture) break;
+            }
+            await target.keyboard.up('KeyW');
+            results.phase07 = {
+              metrics,
+              capture,
+              lost: (await read(target, '__LOST__')) ?? [],
+            };
+          }
+
           // Caminho com swapchain: informativo (o device e derrubado ao
           // apresentar no canvas em Chromium headless + SwiftShader).
           results.com_canvas = await run(load('debug'), { expectCapture: false });
 
           for (const p of globalThis.pages ?? []) {
-            await p.close().catch(() => {});
+            await Promise.race([p.close(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
           }
 
           const summary = {};
@@ -267,12 +303,15 @@ jobs:
           }
           const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 15);
           console.log(JSON.stringify({ summary, issues }, null, 2));
-          await browser.close();
+          await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
 
           const failures = [];
-          for (const k of ['default', 'resized', 'low', 'supersampled']) {
+          for (const k of ['default', 'resized', 'low', 'supersampled', 'phase07']) {
             if (!results[k].metrics || results[k].metrics.frames <= 10) failures.push(`${k}:loop`);
             else if (!rendered(results[k])) failures.push(`${k}:pixels`);
+          }
+          if (results.phase07?.metrics && results.phase07.metrics.tickHz !== 30) {
+            failures.push('phase07:tickHz');
           }
           // `com_canvas` e informativo: em Chromium headless + SwiftShader o
           // device e derrubado ao apresentar no canvas (limite do ambiente).
@@ -331,4 +370,12 @@ jobs:
             grep -E "^(error|  -->|error\[)" -A6 /tmp/wasm.txt | head -500
             echo '```'
           } > /tmp/comment.md
-          gh pr comment 8 --body-file /tmp/comment.md
+          cat /tmp/comment.md
+          PR_NUM=$(gh pr list --head "${GITHUB_REF_NAME}" --json number -q '.[0].number' || true)
+          if [ -n "${PR_NUM}" ]; then
+            gh pr comment "${PR_NUM}" --body-file /tmp/comment.md || true
+          fi
+          grep -q "HOST_EXIT=0" /tmp/host.txt
+          grep -q "WASM_EXIT=0" /tmp/wasm.txt
+          grep -q "WGSL_EXIT=0" /tmp/wgsl.txt
+          grep -q "SMOKE_EXIT=0" /tmp/smoke.txt

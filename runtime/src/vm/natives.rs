@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::audio::SoundCategory;
 use crate::vfs::{Vfs, VfsLayer};
 
 use super::console::execute_console_command;
@@ -12,7 +13,7 @@ use super::value::{
     ortho_rotation, parse_property_literal, rlerp, vector_normal, vector_size, vlerp, ObjectId,
     UValue,
 };
-use super::VirtualMachine;
+use super::{VirtualMachine, VmAudioEvent};
 
 /// Resultado de uma chamada nativa (valor de retorno + eventual suspensao latente na state thread).
 pub struct NativeOutcome {
@@ -1264,25 +1265,108 @@ impl NativeRegistry {
             });
         }
 
-        // Audio / Musica
-        self.register("Actor", "PlayMusic", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
+        // Audio / Musica (encaminhados p/ `AudioEngine` / `WebAudioBackend` da Fase 07)
+        self.register("Actor", "PlayMusic", |vm, _, this, args| {
+            let song = arg_str_opt(args, 0).unwrap_or_else(|| "Postal2Theme".to_string());
+            let fade_in = arg_float_default(args, 1, 0.0);
+            let loc = actor_location_array(vm, this);
+            let handle = vm.next_music_handle;
+            vm.next_music_handle = vm.next_music_handle.wrapping_add(1).max(1);
+            vm.audio_events.push(VmAudioEvent::PlayMusic {
+                song,
+                fade_in_time: fade_in,
+                attenuate: false,
+                actor_id: this.0,
+                location: loc,
+                volume: 1.0,
+                radius: 1600.0,
+            });
+            Ok(NativeOutcome::val(UValue::Int(handle)))
         });
-        self.register("Actor", "PlayMusicAttenuate", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Int(1)))
+        self.register("Actor", "PlayMusicAttenuate", |vm, _, this, args| {
+            let song = arg_str_opt(args, 0).unwrap_or_else(|| "Postal2Theme".to_string());
+            let fade_in = arg_float_default(args, 1, 0.0);
+            let loc = actor_location_array(vm, this);
+            let radius = vm
+                .get_object_property(this, "SoundRadius")
+                .as_ref()
+                .map(|v| v.as_float() * 25.0)
+                .filter(|r| *r > 1.0)
+                .unwrap_or(1600.0);
+            let vol = vm
+                .get_object_property(this, "SoundVolume")
+                .as_ref()
+                .map(|v| (v.as_float() / 255.0).clamp(0.0, 2.0))
+                .unwrap_or(1.0);
+            let handle = vm.next_music_handle;
+            vm.next_music_handle = vm.next_music_handle.wrapping_add(1).max(1);
+            vm.audio_events.push(VmAudioEvent::PlayMusic {
+                song,
+                fade_in_time: fade_in,
+                attenuate: true,
+                actor_id: this.0,
+                location: loc,
+                volume: vol,
+                radius,
+            });
+            Ok(NativeOutcome::val(UValue::Int(handle)))
         });
-        self.register("Actor", "StopMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        self.register("Actor", "StopAllMusic", |_, _, _, _| Ok(NativeOutcome::void()));
-        for snd in [
-            "PlaySound",
-            "PlayFlashbangSound",
-            "PlayOwnedSound",
-            "DemoPlaySound",
-        ] {
-            self.register("Actor", snd, |_, _, _, _| Ok(NativeOutcome::void()));
-        }
-        self.register("Actor", "GetSoundDuration", |_, _, _, _| {
-            Ok(NativeOutcome::val(UValue::Float(0.25)))
+        self.register("Actor", "StopMusic", |vm, _, _, args| {
+            let handle = arg_int_default(args, 0, 1);
+            let fade_out = arg_float_default(args, 1, 0.0);
+            vm.audio_events.push(VmAudioEvent::StopMusic {
+                handle,
+                fade_out_time: fade_out,
+            });
+            Ok(NativeOutcome::void())
+        });
+        self.register("Actor", "StopAllMusic", |vm, _, _, args| {
+            let fade_out = arg_float_default(args, 0, 0.0);
+            vm.audio_events.push(VmAudioEvent::StopAllMusic {
+                fade_out_time: fade_out,
+            });
+            Ok(NativeOutcome::void())
+        });
+        self.register("Actor", "PlaySound", |vm, _, this, args| {
+            emit_actor_play_sound(vm, this, args, false)
+        });
+        self.register("Actor", "PlayOwnedSound", |vm, _, this, args| {
+            emit_actor_play_sound(vm, this, args, true)
+        });
+        self.register("Actor", "DemoPlaySound", |vm, _, this, args| {
+            emit_actor_play_sound(vm, this, args, false)
+        });
+        self.register("Actor", "PlayFlashbangSound", |vm, _, this, args| {
+            let sound_name = resolve_sound_arg_name(vm, args.first());
+            let volume = arg_float_default(args, 1, 1.0);
+            let radius = arg_float_default(args, 2, 2000.0);
+            let pitch = arg_float_default(args, 3, 1.0);
+            let loc = actor_location_array(vm, this);
+            vm.audio_events.push(VmAudioEvent::PlayFlashbang {
+                actor_id: this.0,
+                sound_name: if sound_name.is_empty() {
+                    "FlashbangRing".to_string()
+                } else {
+                    sound_name
+                },
+                volume,
+                radius,
+                pitch,
+                location: loc,
+            });
+            Ok(NativeOutcome::void())
+        });
+        self.register("Actor", "GetSoundDuration", |vm, _, _, args| {
+            let name = resolve_sound_arg_name(vm, args.first());
+            let dur = if name.to_ascii_lowercase().contains("reload") {
+                0.55
+            } else if name.to_ascii_lowercase().contains("shotgun") {
+                0.42
+            } else {
+                0.25
+            };
+            let _ = vm;
+            Ok(NativeOutcome::val(UValue::Float(dur)))
         });
 
         // Trace / HurtRadius / Visibilidade
@@ -2489,5 +2573,105 @@ fn arg_rot(args: &[UValue], i: usize) -> (i32, i32, i32) {
 fn set_out(args: &mut [UValue], idx: usize, val: UValue) {
     if let Some(slot) = args.get_mut(idx) {
         *slot = val;
+    }
+}
+
+fn arg_str_opt(args: &[UValue], i: usize) -> Option<String> {
+    match args.get(i) {
+        Some(v) if !matches!(v, UValue::None) => {
+            let s = v.as_string();
+            if s.is_empty() || s.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                Some(s)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn actor_location_array(vm: &VirtualMachine, actor: ObjectId) -> [f32; 3] {
+    vm.get_object_property(actor, "Location")
+        .as_ref()
+        .map(|v| {
+            let (x, y, z) = v.as_vector();
+            [x, y, z]
+        })
+        .unwrap_or([0.0, 0.0, 0.0])
+}
+
+fn emit_actor_play_sound(
+    vm: &mut VirtualMachine,
+    this: ObjectId,
+    args: &[UValue],
+    is_owned: bool,
+) -> Result<NativeOutcome, String> {
+    let sound_name = resolve_sound_arg_name(vm, args.first());
+    if sound_name.is_empty() {
+        return Ok(NativeOutcome::void());
+    }
+    let slot = arg_int_default(args, 1, 0).clamp(0, 7) as u8;
+    let volume = arg_float_default(args, 2, 1.0);
+    let no_override = arg_bool_default(args, 3, false);
+    let radius = arg_float_default(args, 4, 1600.0);
+    let pitch = arg_float_default(args, 5, 1.0);
+    let attenuate = arg_bool_default(args, 6, true);
+    let loc = actor_location_array(vm, this);
+    let category = if slot == 6 {
+        SoundCategory::Voice
+    } else {
+        SoundCategory::Sfx
+    };
+    let is_local_owner = is_owned
+        && (this == vm.local_player_controller
+            || vm
+                .get_object_property(vm.local_player_controller, "Pawn")
+                .as_ref()
+                .map(UValue::as_object)
+                == Some(this));
+    vm.audio_events.push(VmAudioEvent::PlaySound {
+        actor_id: this.0,
+        sound_name,
+        slot,
+        volume,
+        no_override,
+        radius: if radius <= 0.0 { 1600.0 } else { radius },
+        pitch: if pitch <= 0.0 { 1.0 } else { pitch },
+        attenuate,
+        positional_3d: !is_local_owner,
+        location: loc,
+        category,
+    });
+    Ok(NativeOutcome::void())
+}
+
+fn resolve_sound_arg_name(vm: &VirtualMachine, val: Option<&UValue>) -> String {
+    match val {
+        None | Some(UValue::None) => String::new(),
+        Some(UValue::Object(oid)) => {
+            if oid.is_none() {
+                String::new()
+            } else {
+                vm.heap
+                    .get(*oid)
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default()
+            }
+        }
+        Some(other) => {
+            let s = other.as_string();
+            if s.eq_ignore_ascii_case("none") {
+                String::new()
+            } else {
+                // Ex.: `Sound'WeaponSounds.PistolFire'` -> `PistolFire`
+                let trimmed = s.trim().trim_end_matches('\'');
+                let after_quote = trimmed.rsplit('\'').next().unwrap_or(trimmed);
+                after_quote
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(after_quote)
+                    .to_string()
+            }
+        }
     }
 }
