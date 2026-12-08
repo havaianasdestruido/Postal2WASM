@@ -1,45 +1,27 @@
 === HOST TESTS ===
-test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.80s
+test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.42s
 failures:
----- fixed_tick_clock_is_deterministic_and_interpolates stdout ----
----- sound_and_music_packages_decode_to_metadata stdout ----
 ---- spatial_mixer_pan_follows_listener_yaw stdout ----
----- thread_bridge_and_vfs_audio_assets stdout ----
 ---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
----- input_is_injected_into_the_player_controller stdout ----
+---- thread_bridge_and_vfs_audio_assets stdout ----
 failures:
-test result: FAILED. 4 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
----- fixed_tick_clock_is_deterministic_and_interpolates stdout ----
+test result: FAILED. 7 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+---- spatial_mixer_pan_follows_listener_yaw stdout ----
 
-thread 'fixed_tick_clock_is_deterministic_and_interpolates' (2980) panicked at tests/phase07_gameplay_headless.rs:502:5:
-assertion failed: stalled.dropped_seconds() > 1.0
+thread 'spatial_mixer_pan_follows_listener_yaw' (3018) panicked at tests/phase07_gameplay_headless.rs:441:5:
+fonte a direita com yaw 0: pan=-0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 --
----- sound_and_music_packages_decode_to_metadata stdout ----
+---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
 
-thread 'sound_and_music_packages_decode_to_metadata' (2985) panicked at tests/phase07_gameplay_headless.rs:399:5:
-assertion failed: info.duration_seconds > 0.0
-
----- spatial_mixer_pan_follows_listener_yaw stdout ----
-
-thread 'spatial_mixer_pan_follows_listener_yaw' (2986) panicked at tests/phase07_gameplay_headless.rs:436:5:
-pan mudou com o yaw: -0 -> 0.00000004371139
+thread 'walking_jumping_ducking_and_running_use_the_container_physics' (3020) panicked at tests/phase07_gameplay_headless.rs:74:5:
+correr (111) > andar (111)
 
 ---- thread_bridge_and_vfs_audio_assets stdout ----
 
-thread 'thread_bridge_and_vfs_audio_assets' (2987) panicked at tests/phase07_gameplay_headless.rs:473:5:
-asset .uax do VFS: Err(Package("pacote de audio 'TestAudio.Footstep' nao encontrado no VFS"))
-
----- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
-
-thread 'walking_jumping_ducking_and_running_use_the_container_physics' (2988) panicked at tests/phase07_gameplay_headless.rs:73:5:
-correr (111) > andar (111)
-
----- input_is_injected_into_the_player_controller stdout ----
-
-thread 'input_is_injected_into_the_player_controller' (2981) panicked at tests/phase07_gameplay_headless.rs:654:9:
-PlayerInput ligado ao controller
+thread 'thread_bridge_and_vfs_audio_assets' (3019) panicked at tests/phase07_gameplay_headless.rs:484:5:
+payload cru guardado para o navegador
 
 === WASM32 ===
 src/renderer/gpu.rs:806:13: [1m[33mwarning[0m: variable does not need to be mutable
