@@ -1,14 +1,15 @@
 === HOST TESTS ===
-test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.61s
+test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.41s
 failures:
 ---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
 failures:
 test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
 
-thread 'walking_jumping_ducking_and_running_use_the_container_physics' (2803) panicked at tests/phase07_gameplay_headless.rs:76:5:
-correr (111) > andar (111)
+thread 'walking_jumping_ducking_and_running_use_the_container_physics' (3113) panicked at tests/phase07_gameplay_headless.rs:82:5:
+correr (466) > andar (466)
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-=== WASM32 ===
-src/renderer/gpu.rs:806:13: [1m[33mwarning[0m: variable does not need to be mutable
+
+
+=== WASM32 (warnings/errors) ===
