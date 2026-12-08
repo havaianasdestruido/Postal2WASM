@@ -41,9 +41,14 @@ use std::rc::Rc;
 #[test]
 fn walking_jumping_ducking_and_running_use_the_container_physics() {
     let room = SimpleWorld::room();
-    // O pilar em `x=200` interromperia a corrida antes do fim: a comparacao
-    // andar x correr usa a mesma sala sem obstaculos.
+    // Andar x correr precisa de pista livre: a sala demo acaba em `x=500`
+    // (o jogador tem 34 de raio, entao pararia em ~466) e tem um pilar em
+    // `x=200`. A comparacao usa um salao vazio bem maior.
     let world = SimpleWorld {
+        min_x: -5000.0,
+        max_x: 5000.0,
+        min_y: -5000.0,
+        max_y: 5000.0,
         obstacles: Vec::new(),
         ..SimpleWorld::room()
     };
