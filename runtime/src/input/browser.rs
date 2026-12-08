@@ -419,8 +419,8 @@ mod tests {
         assert_eq!(look.take_wheel(), 1, "1.1 notches = 1 passo");
         look.add_wheel(-2.4);
         assert_eq!(look.take_wheel(), -2);
-        // O resto fracionario nao se perde.
-        assert!((look.pending_wheel() + 0.4).abs() < 1e-4, "{look:?}");
+        // O resto fracionario nao se perde: sobram -0.3 (de -2.3 notches).
+        assert!((look.pending_wheel() + 0.3).abs() < 1e-4, "{look:?}");
     }
 
     #[test]
