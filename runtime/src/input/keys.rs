@@ -484,7 +484,8 @@ mod tests {
     #[test]
     fn round_trip_code_and_ue_key() {
         for code in [
-            "KeyW", "KeyE", "KeyR", "Escape", "Space", "ShiftLeft", "ControlLeft", "F9", "Tilde",
+            // `Tilde` e o nome UE2 (nao um `KeyboardEvent.code`).
+            "KeyW", "KeyE", "KeyR", "Escape", "Space", "ShiftLeft", "ControlLeft", "F9",
             "Backquote", "Digit1", "ArrowUp", "PageDown",
         ] {
             let key = key_code_to_input_key(code).expect(code);

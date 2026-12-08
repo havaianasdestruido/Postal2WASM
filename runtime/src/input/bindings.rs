@@ -153,7 +153,7 @@ impl GameAction {
             "quicksave" => Self::QuickSave,
             "quickload" => Self::QuickLoad,
             "throwweapon" => Self::ThrowWeapon,
-            "middlefinger" => Self::Taunt,
+            "middlefinger" | "taunt" => Self::Taunt,
             "dokick" | "kick" => Self::Kick,
             "toggleduck" => Self::ToggleDuck,
             _ => Self::Exec(trimmed.to_string()),
@@ -437,7 +437,9 @@ impl MouseConfig {
     pub fn clamped(&self) -> Self {
         let mut out = *self;
         if !out.sensitivity.is_finite() || out.sensitivity <= 0.0 {
-            out.sensitivity = 1.0;
+            // Sensibilidade invalida/negativa cai no minimo utilizavel: zerar
+            // deixaria o mouse sem resposta e esconderia um INI errado.
+            out.sensitivity = 0.05;
         }
         out.sensitivity = out.sensitivity.clamp(0.05, 20.0);
         if !out.smoothing_strength.is_finite() {

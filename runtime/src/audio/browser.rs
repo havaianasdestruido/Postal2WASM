@@ -32,8 +32,8 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{
-    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, ConvolverNode, GainNode,
-    StereoPannerNode,
+    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode,
+    ConvolverNode, GainNode, StereoPannerNode,
 };
 
 use super::mixer::{AudioCategory, CategoryVolumes, MixCommand, Mixer, ReverbPreset};
@@ -93,7 +93,7 @@ struct LiveVoice {
 
 impl LiveVoice {
     fn stop(&self) {
-        let _ = self.source.stop();
+        let _ = AudioScheduledSourceNode::stop(&self.source);
         // Desconecta tudo para o GC do navegador liberar os nos.
         let _ = self.gain.disconnect();
         let _ = self.panner.disconnect();
@@ -291,7 +291,7 @@ impl WebAudio {
     /// O chamador faz o `await` **fora** do borrow do estado do jogo: o
     /// `AudioContext` ja devolve o `Promise` de forma sincrona, entao o loop
     /// pode aguardar sem segurar o `RefCell`.
-    pub fn begin_decode(&mut self, path: &str, bytes: Vec<u8>) -> Option<js_sys::Promise> {
+    pub fn begin_decode(&mut self, _path: &str, bytes: Vec<u8>) -> Option<js_sys::Promise> {
         let array = js_sys::Uint8Array::new_from_slice(&bytes);
         match self.ctx.decode_audio_data(&array.buffer()) {
             Ok(p) => Some(p),
@@ -403,7 +403,7 @@ impl WebAudio {
         if let Some(send) = &self.reverb_send {
             let _ = panner.connect_with_audio_node(send);
         }
-        source.start()?;
+        AudioScheduledSourceNode::start(&source)?;
         // Uma nova voz com o mesmo id substitui a antiga (ex.: troca de
         // musica): para a anterior para nao deixar fonte orfa tocando.
         if self.voices.contains_key(&voice_id) {
@@ -462,7 +462,7 @@ impl WebAudio {
                 let _ = param.linear_ramp_to_value_at_time(0.0, end);
                 // O `source` se auto-desliga no fim da rampa; os nos ficam
                 // ligados ao bus ate la (desconectar agora cortaria o fade).
-                let _ = voice.source.stop_with_when(end);
+                let _ = AudioScheduledSourceNode::stop_with_when(&voice.source, end);
             } else {
                 voice.stop();
             }
@@ -650,7 +650,7 @@ fn synth_impulse_response(ctx: &AudioContext, preset: ReverbPreset) -> Option<Au
             let env = (1.0 - t).powf(2.2);
             data.push(noise * env * 0.6);
         }
-        let _ = buffer.copy_to_channel_with_f32_array(&data, ch as i32, 0);
+        let _ = buffer.copy_to_channel(&data, ch as i32);
     }
     Some(buffer)
 }

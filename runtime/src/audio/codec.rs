@@ -582,11 +582,14 @@ mod tests {
 
     #[test]
     fn pcm8_is_decoded_around_128() {
+        // Sem campo de bits no objeto, a heuristica e: multiplo de
+        // `2*canais` = 16 bits; qualquer outro tamanho = 8 bits (payload
+        // impar aqui de proposito).
         let data = SoundData {
             format_tag: String::new(),
             sample_rate: 22050,
             channels: 1,
-            payload: vec![128, 0, 255, 128],
+            payload: vec![128, 0, 255, 128, 64],
         };
         let buf = decode_sound(&data).unwrap();
         assert_eq!(buf.codec, AudioCodec::Pcm);
@@ -698,10 +701,12 @@ mod tests {
         assert_eq!(info.crc_errors, 0);
         assert!((info.duration_seconds - 1.0).abs() < 1e-3);
         assert!(!info.has_loop_tags);
-        // Corromper um byte invalida o CRC.
+        // Corromper um byte do header (granule) invalida o CRC sem estragar o
+        // pacote de identificacao Vorbis.
         let mut broken = page.clone();
-        broken[30] ^= 0xFF;
+        broken[7] ^= 0xFF;
         let info2 = parse_ogg(&broken).unwrap();
+        assert_eq!(info2.sample_rate, 44100);
         assert!(info2.crc_errors > 0);
     }
 

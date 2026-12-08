@@ -32,6 +32,10 @@ use crate::renderer::math::{vec3, vec3_add, vec3_scale, vec3_sub, Vec3};
 use crate::renderer::scene::Aabb;
 use crate::vm::value::{rotator_axes, ObjectId};
 
+/// Escala do `PlayerMove` do UE2 (`32 * DeltaTime` a ~60 Hz) normalizada
+/// para uma taxa: 32 URU por passo de 1/60 s = 1920 URU/s.
+pub const URU_PER_SEC_PER_AXIS: f32 = 32.0 * 60.0;
+
 /// Camera do jogo em espaco UE2 (posicao + rotador `(pitch, yaw, roll)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameCamera {
@@ -176,6 +180,9 @@ pub struct PlayerSession {
     spread_rng: u32,
     /// Nome da zona atual (reverb por zona).
     pub zone_name: String,
+    /// Restos fracionarios da rotacao (`yaw`/`pitch`) entre ticks.
+    yaw_accum: f32,
+    pitch_accum: f32,
 }
 
 impl Default for PlayerSession {
@@ -201,6 +208,8 @@ impl PlayerSession {
             shots_fired: 0,
             spread_rng: 0x9E37_79B9,
             zone_name: String::new(),
+            yaw_accum: 0.0,
+            pitch_accum: 0.0,
         }
     }
 
@@ -402,13 +411,33 @@ impl PlayerSession {
 
     /// Aplica `aTurn`/`aLookUp` na rotacao da camera (limite de pitch ±90°).
     fn update_camera(&mut self, inputs: &crate::input::inject::ProcessedInput, dt: f32) {
-        // Mesma formula do `PlayerController.PlayerMove`: o `aTurn`/`aLookUp`
-        // vem em "unidades de rotacao por segundo" escaladas por 32*dt
-        // (`ViewRotation.Yaw += 32*DeltaTime*aTurn`).
-        let yaw_delta = (32.0 * dt * inputs.a_turn) as i32;
-        let pitch_delta = (32.0 * dt * inputs.a_look_up) as i32;
-        self.camera.rotation.1 = self.camera.rotation.1.wrapping_add(yaw_delta);
-        self.camera.rotation.0 = (self.camera.rotation.0 + pitch_delta)
+        // `PlayerController.PlayerMove` do UE2:
+        //
+        // ```text
+        // ViewRotation.Yaw   += 32 * DeltaTime * aTurn
+        // ViewRotation.Pitch += 32 * DeltaTime * aLookUp
+        // ```
+        //
+        // O `32 * DeltaTime` foi escrito para o tick de ~60 Hz do motor, onde
+        // vale 32 URU por passo. Aqui ele e normalizado para uma **taxa**
+        // (`URU_PER_SEC_PER_AXIS`), senao a mira giraria metade da velocidade
+        // no tick de 30 Hz e um `dt` grande (aba voltando) daria um salto.
+        let yaw_delta = inputs.a_turn * dt * URU_PER_SEC_PER_AXIS;
+        let pitch_delta = inputs.a_look_up * dt * URU_PER_SEC_PER_AXIS;
+        // Rotacao por tick arredondada: mantem o acumulo suave entre ticks
+        // (o valor float pequeno seria truncado para 0 em ticks rapidos).
+        self.yaw_accum += yaw_delta;
+        self.pitch_accum += pitch_delta;
+        let yaw_steps = self.yaw_accum.trunc();
+        let pitch_steps = self.pitch_accum.trunc();
+        self.yaw_accum -= yaw_steps;
+        self.pitch_accum -= pitch_steps;
+        self.camera.rotation.1 = self
+            .camera
+            .rotation
+            .1
+            .wrapping_add(yaw_steps.clamp(-1.0e6, 1.0e6) as i32);
+        self.camera.rotation.0 = (self.camera.rotation.0 + pitch_steps.clamp(-1.0e6, 1.0e6) as i32)
             .clamp(-16384, 16384);
         let eye = self.body.eye_position(&self.config.movement);
         self.camera.position = [
@@ -644,6 +673,8 @@ pub fn weapon_for_class(class_name: &str) -> WeaponState {
     } else if lower.contains("shotgun") {
         let mut w = WeaponState::m16();
         w.class_name = class_name.to_string();
+        // Shotgun do Postal 2 e semi-automatica (um tiro por clique).
+        w.automatic = false;
         w.fire_interval = 0.75;
         w.mag_size = 8;
         w.mag_ammo = 8;
@@ -672,6 +703,8 @@ mod tests {
     fn session() -> PlayerSession {
         let mut s = PlayerSession::default();
         s.spawn([0.0, 0.0, 0.0], (0, 0, 0));
+        // Pistola (hitscan, 17 no pente) como no boot do app.
+        s.set_weapon(weapon_for_class("Pistol"));
         s
     }
 
@@ -760,14 +793,16 @@ mod tests {
             b_run: false,
             ..Default::default()
         };
-        for _ in 0..35 {
+        // `URU_PER_SEC_PER_AXIS` = 1920 URU/s: ~9 s de olhar para cima
+        // saturam o pitch em +90 graus (16384 URU).
+        for _ in 0..600 {
             inputs.a_look_up = 1.0;
             s.tick(&inputs, false, &world, None, false, false, 1.0 / 60.0);
         }
         assert!(s.camera.rotation.1 > 0, "yaw mudou");
         assert_eq!(s.camera.rotation.0, 16384, "pitch limitado em 90 graus");
         inputs.a_look_up = -1.0;
-        for _ in 0..200 {
+        for _ in 0..1200 {
             s.tick(&inputs, false, &world, None, false, false, 1.0 / 60.0);
         }
         assert_eq!(s.camera.rotation.0, -16384);
@@ -783,13 +818,24 @@ mod tests {
         assert_eq!(r1.shots, 1);
         let r2 = s.tick(&idle, false, &world, None, true, false, 1.0 / 60.0);
         assert_eq!(r2.shots, 0, "cadencia bloqueia");
-        let mut shots = 1;
+        // Segurar o botao na pistola **nao** e automatico (o `bFireOnRelease`
+        // do UE2 so dispara na borda); em 20 ticks de 16 ms passam 0.33 s, o
+        // que daria ~2 tiros se fosse rajada.
+        let mut held_shots = 0;
         for _ in 0..20 {
             let r = s.tick(&idle, false, &world, None, false, true, 1.0 / 60.0);
-            shots += r.shots;
+            held_shots += r.shots;
         }
-        assert!(shots >= 5, "segurando o botao a pistola nao e automatica: {shots}");
-        assert_eq!(s.shots_fired, shots as u64);
+        assert_eq!(held_shots, 0, "pistola nao e automatica");
+        // A M16 e: segurar dispara varias vezes (intervalo de 0.09 s).
+        s.set_weapon(weapon_for_class("M16"));
+        let mut auto = 0;
+        for _ in 0..60 {
+            let r = s.tick(&idle, false, &world, None, false, true, 1.0 / 60.0);
+            auto += r.shots;
+        }
+        assert!(auto >= 5, "M16 automatica: {auto} tiros em 1 s");
+        assert_eq!(s.shots_fired, 1 + auto as u64);
     }
 
     #[test]

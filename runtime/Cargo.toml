@@ -48,6 +48,7 @@ web-sys = { version = "=0.3.107", features = [
     "AudioBufferSourceNode",
     "AudioContext",
     "AudioContextState",
+    "AudioDestinationNode",
     "AudioListener",
     "AudioNode",
     "AudioParam",

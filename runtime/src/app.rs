@@ -443,13 +443,25 @@ impl State {
     }
 
     /// Roda do mouse: troca de arma (`NextWeapon`/`PrevWeapon`).
-    fn on_wheel(&mut self, delta_y: f64) {
+    fn on_wheel(&mut self, delta_y: f64, delta_mode: u32) {
         if self.document.pointer_lock_element().is_none() {
             return;
         }
-        if delta_y.is_finite() {
-            self.input_source.add_wheel(delta_y as f32);
+        if !delta_y.is_finite() || delta_y == 0.0 {
+            return;
         }
+        // Normaliza `deltaMode` para "notches": 0 = pixels, 1 = linhas,
+        // 2 = paginas. Um notch de mouse tipico vale ~100 px, 1 linha ou
+        // 1 pagina; o `MouseLook` conta 1 notch como 1 passo de arma.
+        let notches = match delta_mode {
+            0 => (delta_y / 100.0) as f32,
+            2 => (delta_y * 3.0) as f32,
+            _ => delta_y as f32,
+        };
+        // Um mouse de verdade so troca de arma por notch inteiro; trackpads
+        // emitem valores fracionarios e o acumulador do `MouseLook` fecha o
+        // passo quando passar de 0.5.
+        self.input_source.add_wheel(notches);
     }
 
     /// Executa uma acao `exec` no `PlayerController` (Jump/Fire/Reload/...).
@@ -788,14 +800,18 @@ impl State {
         // 3. Fisica + tiro + audio do jogador. A ponte de audio e um
         //    `Rc<RefCell<..>>`: emprestamos so durante o tick (o mix e
         //    drenado depois, no `AudioDriver::frame`).
+        // `Fire` segurado = arma automatica; a borda separa o clique unico.
         let firing = self.input_source.held(&crate::input::GameAction::Fire);
+        let fire_pressed = self
+            .input_source
+            .pressed_this_tick(&crate::input::GameAction::Fire);
         let mut bridge_guard = self.audio.bridge().try_borrow_mut().ok();
         let report = self.session.tick(
             &processed,
             jump,
             &self.sim_world,
             bridge_guard.as_deref_mut(),
-            firing,
+            fire_pressed,
             firing,
             dt,
         );
@@ -810,7 +826,7 @@ impl State {
     }
 
     /// Camera do renderer (Fase 06) a partir da camera interpolada do jogo.
-    fn camera_for_render(&mut self, cam: &crate::player::session::GameCamera, alpha: f32) -> Camera {
+    fn camera_for_render(&self, cam: &crate::player::session::GameCamera, alpha: f32) -> Camera {
         let _ = alpha;
         let mut camera = Camera::new(cam.eye(), cam.rotation);
         camera.fov_deg = self.opts.fov_deg;
@@ -1000,6 +1016,7 @@ async fn prime_audio(state: &StateRc, frame_cb: &FrameCbRc) {
         // impactos) — o script pode nem ter rodado ainda (sem mapa).
         let mut list = st.audio.collect_requests(BOOT_AUDIO_ASSETS);
         let weapon = st.session.weapon.clone();
+        let vfs = std::mem::take(&mut st.vfs);
         for asset in [
             weapon.fire_sound.as_str(),
             weapon.reload_sound.as_str(),
@@ -1010,8 +1027,9 @@ async fn prime_audio(state: &StateRc, frame_cb: &FrameCbRc) {
         }
         for asset in &list {
             // Le o VFS sem `await`; o borrow do `State` e curto.
-            st.audio.load_asset(&st.vfs, asset);
+            st.audio.load_asset(&vfs, asset);
         }
+        st.vfs = vfs;
         st.audio.publish();
         st.audio.begin_decodes()
     };
@@ -1235,7 +1253,11 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
         let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
             if let Some(mouse) = event.dyn_ref::<web_sys::MouseEvent>() {
                 // `button` 0=esquerdo, 1=meio, 2=direito, 3/4=extras.
-                s.borrow_mut().on_mouse_button(mouse.button(), pressed);
+                // `MouseEvent::button()` e `i16` no web-sys; o
+                // `MouseButton::from_dom` usa `u16`.
+                let button = mouse.button();
+                let button = u16::try_from(button).unwrap_or(u16::MAX);
+                s.borrow_mut().on_mouse_button(button, pressed);
             }
         });
         on_event(
@@ -1252,7 +1274,7 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
         let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
             if let Some(wheel) = event.dyn_ref::<web_sys::WheelEvent>() {
                 let _ = event.prevent_default();
-                s.borrow_mut().on_wheel(wheel.delta_y());
+                s.borrow_mut().on_wheel(wheel.delta_y(), wheel.delta_mode());
             }
         });
         on_event(

@@ -288,12 +288,11 @@ impl AudioBridge {
         if request.is_none || request.volume <= 0.0 {
             return None;
         }
+        // Asset ainda sem metadados: o banco devolve o fallback de 250 ms. O
+        // caminho normal e o `decode_object_for_browser` preencher antes.
         let occluded = self.failed.contains(&request.asset);
         let spatial = request.spatial(position, occluded);
         let id = self.mixer.play(request.asset.clone(), request.slot.category(), spatial);
-        if let Some(voice) = self.mixer.voices().iter().find(|v| v.id == id) {
-            let _ = voice;
-        }
         // Prioridade por slot (o roubo de voz usa esse campo).
         let priority = request.slot.priority();
         self.mixer.set_voice_priority(id, priority);
@@ -302,6 +301,9 @@ impl AudioBridge {
             Some(entry) => {
                 let duration = entry.duration;
                 self.mixer.set_voice_duration(id, duration);
+                // Nome canonico do banco (o asset do script pode variar em
+                // caixa: `footsteps/walk1` x `Footsteps.Walk1`).
+                self.mixer.set_voice_asset(id, entry.path.clone());
             }
             None => {
                 self.silent_plays += 1;
@@ -320,6 +322,9 @@ impl AudioBridge {
             return 0;
         }
         self.mixer.play_music(song.trim().to_string(), looping, fade_in);
+        // O mixer toca **uma** musica por vez: um novo `PlayMusic` invalida os
+        // handles anteriores (um `StopMusic` velho nao derruba a musica nova).
+        self.music_handles.clear();
         let handle = self.next_music_handle;
         self.next_music_handle = self.next_music_handle.wrapping_add(1).max(1);
         self.music_handles.push(handle);

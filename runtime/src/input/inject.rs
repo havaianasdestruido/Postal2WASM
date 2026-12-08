@@ -49,6 +49,10 @@ pub const ACCEL_BIT_JUMP: u8 = 16;
 /// `bStrafe`/`bSnapLevel`, mas `aBase*` e float livre — mantemos ±1.
 pub const MAX_AXIS: f32 = 1.0;
 
+/// Teto dos eixos derivados do mouse (`aTurn`/`aLookUp`/strafe). Ver
+/// [`clamp_look_axis`]: o valor e uma taxa em pixels por tick.
+pub const MAX_LOOK_AXIS: f32 = 4096.0;
+
 /// Acumuladores do objeto `PlayerInput` (mais os flags `bRun/bDuck`).
 ///
 /// Eles espelham exatamente as propriedades do `PlayerInput` do fork; a
@@ -174,21 +178,25 @@ pub fn process_player_input(
     let (smooth_x, smooth_y) = mouse.apply(scaled_x, scaled_y, fov, false);
     let _ = dt;
 
-    // `aStrafe += aBaseX + aMouseX` ou `aTurn += aBaseX*FOVScale + aMouseX`.
-    let mut turn = raw.a_turn;
+    // `bStrafe` do UE2: `aStrafe += aBaseX + aMouseX`; senao
+    // `aTurn += aBaseX*FOVScale + aMouseX`. **Nao** acumula no campo do
+    // `PlayerInput` entre frames: o `.uc` reescreve `aTurn`/`aStrafe` todo
+    // tick (so o `aMouseX` cru e consumido uma vez), senao a mira giraria
+    // para sempre depois de um unico movimento de mouse.
+    let mut turn = raw.a_base_x * fov_scale + smooth_x;
     let mut strafe = raw.a_strafe;
     if b_strafe {
         strafe += raw.a_base_x + smooth_x;
-    } else {
-        turn += raw.a_base_x * fov_scale + smooth_x;
+        turn = 0.0;
     }
     raw.a_base_x = 0.0;
 
-    // `aLookUp += aMouseY` (invertido por `bInvertMouse`) com `bAlwaysMouseLook`.
-    let mut look_up = raw.a_look_up;
-    look_up += smooth_y;
-    let mut forward = raw.a_forward;
-    forward += raw.a_base_y;
+    // `aLookUp = aMouseY` (invertido por `bInvertMouse`) com o `bLook` do
+    // controller; o `aUp` e o eixo vertical de escada/agua (`aBaseZ`).
+    let mut look_up = smooth_y;
+    // `aForward = aBaseY` — o eixo e recalculado todo tick a partir das
+    // teclas seguradas (ver `InputSource::begin_tick`).
+    let mut forward = raw.a_base_y;
     raw.a_base_y = 0.0;
 
     // `bFreeLook`: eixo Y do teclado vira olhar vertical.
@@ -198,14 +206,14 @@ pub fn process_player_input(
     let out = ProcessedInput {
         a_forward: clamp_axis(forward),
         a_strafe: clamp_axis(strafe),
-        a_turn: clamp_axis(turn),
-        a_look_up: clamp_axis(look_up),
+        a_turn: clamp_look_axis(turn),
+        a_look_up: clamp_look_axis(look_up),
         a_up: clamp_axis(up),
         b_run: raw.b_run,
         b_duck: raw.b_duck,
     };
-    // Persiste o resultado (o mesmo objeto `PlayerInput` continua no proximo
-    // frame, como no `.uc`, que reescreve `aMouseX` todo tick).
+    // Persiste o ultimo resultado (espelho fiel do objeto `PlayerInput` da VM
+    // — o `inject_into_vm` escreve estes valores no controller).
     raw.a_forward = out.a_forward;
     raw.a_strafe = out.a_strafe;
     raw.a_turn = out.a_turn;
@@ -214,11 +222,29 @@ pub fn process_player_input(
     out
 }
 
+/// Satura um eixo de movimento de teclado (`aForward`/`aStrafe`/`aUp`).
+///
+/// Estes vem do `aBaseX/Y/Z`, que o UE2 mantem em `-1..1`: um W+D nao vale 2.
 fn clamp_axis(v: f32) -> f32 {
     if !v.is_finite() {
         0.0
     } else {
         v.clamp(-MAX_AXIS, MAX_AXIS)
+    }
+}
+
+/// Satura um eixo **derivado do mouse** (`aTurn`/`aLookUp`/strafe).
+///
+/// No UE2 `aTurn += aMouseX * MouseScale`: o valor e uma taxa em "pixels de
+/// janela por tick", nao um eixo unitario, entao pode passar de 1 com
+/// facilidade (um flick de 400 px com `MouseScale` 1 vale ~400). O limite
+/// existe so para conter um `movementX` absurdo (deltas de 32767 no Chrome
+/// quando o cursor bate na borda), nao para normalizar.
+fn clamp_look_axis(v: f32) -> f32 {
+    if !v.is_finite() {
+        0.0
+    } else {
+        v.clamp(-MAX_LOOK_AXIS, MAX_LOOK_AXIS)
     }
 }
 
@@ -369,6 +395,14 @@ impl InputSource {
     /// `true` quando a acao esta pressionada agora.
     pub fn held(&self, action: &GameAction) -> bool {
         self.held_actions.contains(action)
+    }
+
+    /// `true` quando a acao foi pressionada **neste** tick (borda de descida).
+    ///
+    /// O `PlayerSession` usa isso para separar `Fire` (automatico, enquanto
+    /// `held`) de `bFireOnRelease`/semi-auto (so na borda).
+    pub fn pressed_this_tick(&self, action: &GameAction) -> bool {
+        self.pressed_this_frame.contains(action)
     }
 
     /// Teclas seguradas (debug/HUD).
@@ -741,14 +775,15 @@ mod tests {
         s.begin_tick();
         assert!(!s.held(&GameAction::Fire));
 
+        // Roda para baixo = proxima arma; para cima = anterior.
         let mut s = src();
-        s.add_wheel(-1.0);
+        s.add_wheel(1.0);
         let execs = s.begin_tick();
         assert!(execs
             .iter()
             .any(|e| matches!(e, ExecRequest::Call(f) if f == "NextWeapon")));
         let mut s = src();
-        s.add_wheel(1.0);
+        s.add_wheel(-1.0);
         assert!(s
             .begin_tick()
             .iter()
@@ -763,9 +798,10 @@ mod tests {
         let out = s.process(0.016);
         // 10 px * (1.0 * 90 * 0.01111) = ~10.0
         assert!((out.a_turn - 9.999).abs() < 0.5, "{out:?}");
-        // Dois frames zeram (o delta e consumido uma vez).
+        // O delta do mouse e consumido uma vez: sem novo `mousemove`, o
+        // proximo tick nao gira a mira de novo.
         let out2 = s.process(0.016);
-        assert_eq!(out2.a_turn, out.a_turn, "aTurn persiste no `PlayerInput`");
+        assert_eq!(out2.a_turn, 0.0, "delta consumido");
     }
 
     #[test]
@@ -811,8 +847,9 @@ mod tests {
     #[test]
     fn blocked_keys_do_not_leak_into_movement() {
         let mut s = src();
-        // Teclas sem bind de movimento nao mexem nos eixos.
-        for code in ["KeyZ", "F5", "Tab", "ArrowLeft"] {
+        // Teclas sem bind de movimento nao mexem nos eixos (`ArrowLeft` tem
+        // bind de strafe de proposito, por isso nao entra na lista).
+        for code in ["KeyZ", "F5", "Tab", "KeyP"] {
             s.push_key_code(code, true);
         }
         s.begin_tick();

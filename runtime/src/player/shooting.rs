@@ -54,6 +54,10 @@ pub struct WeaponState {
     pub spread_deg: f32,
     /// `bFireOnRelease` (ex.: lançador de granadas).
     pub fire_on_release: bool,
+    /// `bAutomatic` (`bAltFire`/`bInstantHit` automatico): com `false` a arma
+    /// so dispara na borda de descida do botao (pistola/shotgun do UE2), com
+    /// `true` dispara enquanto o botao estiver segurado (M16).
+    pub automatic: bool,
     /// `bAltFire` (secundario) disponivel.
     pub has_alt_fire: bool,
     /// `AmmoPerShot`.
@@ -85,6 +89,7 @@ impl WeaponState {
             reload_progress: None,
             spread_deg: 0.0,
             fire_on_release: false,
+            automatic: false,
             has_alt_fire: false,
             ammo_per_shot: 1,
             damage: 20.0,
@@ -125,6 +130,7 @@ impl WeaponState {
             spread_deg: 0.7,
             damage: 18.0,
             max_range: 20_000.0,
+            automatic: true,
             fire_sound: "Weapons.M16Fire".to_string(),
             reload_sound: "Weapons.M16Reload".to_string(),
             ..Self::new("M16", FireMode::InstantHit)
@@ -240,9 +246,17 @@ impl WeaponState {
     ///   automatica usa `held`).
     pub fn try_fire(&mut self, pressed: bool, held: bool) -> bool {
         if self.fire_on_release {
+            // `bFireOnRelease`: a borda de descida e a de **solto**.
             if held {
                 return false;
             }
+            if !pressed {
+                return false;
+            }
+        } else if !self.automatic {
+            // Semi-automatica do UE2: um tiro por clique. A borda
+            // `pressed` vem do `InputSource::pressed_this_tick`, entao
+            // segurar o botao nao vira rajada.
             if !pressed {
                 return false;
             }

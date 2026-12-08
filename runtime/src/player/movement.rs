@@ -802,11 +802,19 @@ mod tests {
         step_player(&mut body, &cfg, &world, MoveInputs::default(), 0, 0.1);
         assert!(body.position[2] > 0.0);
         assert_eq!(body.physics, Physics::Falling);
-        // Espera aterrissar.
-        sim(&mut body, &cfg, &world, MoveInputs::default(), 0, 3.0);
+        // Espera aterrissar um passo por vez: `just_landed` vale so no tick
+        // do toque no chao (o `sim` roda varios passos e limparia o flag).
+        let mut landed = false;
+        for _ in 0..240 {
+            step_player(&mut body, &cfg, &world, MoveInputs::default(), 0, 0.016);
+            if body.just_landed {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "just_landed no tick do pouso");
         assert_eq!(body.physics, Physics::Walking);
         assert!((body.position[2] - 0.0).abs() < 0.01);
-        assert!(body.just_landed);
     }
 
     #[test]

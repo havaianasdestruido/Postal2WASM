@@ -374,25 +374,35 @@ mod tests {
         let mut clock = GameClock::new(60.0);
         let mut prev = clock.total_steps();
         let mut simulated = 0.0f64;
+        let mut wall = 0.0f64;
         for i in 0..600 {
             let dt = if i % 7 == 0 { 0.033 } else { 0.016 };
+            wall += dt;
             let f = clock.advance(dt);
             simulated += f.simulated_seconds as f64;
             assert!(clock.total_steps() >= prev);
             prev = clock.total_steps();
         }
         assert!(prev > 500, "passos={prev}");
-        // Tempo simulado + descartado + acumulado ~ tempo de parede alimentado.
-        assert!(simulated > 8.0 && simulated < 11.0, "sim={simulated}");
+        // Tempo simulado + descartado + acumulado ~ tempo de parede alimentado
+        // (o acumulado fica < 1 tick, entao a diferenca e menor que 17 ms).
+        assert!(
+            (wall - simulated).abs() < 0.02,
+            "sim={simulated} parede={wall}"
+        );
     }
 
     #[test]
     fn interpolation_helpers_wrap_uru_correctly() {
         assert_eq!(lerp_alpha(0.0, 10.0, 0.5), 5.0);
         assert_eq!(lerp_alpha(0.0, 10.0, 2.0), 10.0);
-        // 65000 -> 100 atravessa o zero: caminho curto.
+        // 65000 -> 100 atravessa o zero pelo caminho curto (636 URU), entao o
+        // meio fica logo antes de 65536 (= 0).
         let v = lerp_uru(65000, 100, 0.5);
-        assert!((v - 0.0).abs() < 200.0, "v={v}");
+        assert!((v - 65318.0).abs() < 2.0, "v={v}");
+        // O delta curto e +636 (65000 -> 65636, que e o 100 em URU).
+        assert_eq!(lerp_uru(65000, 100, 0.0), 65000.0);
+        assert!((lerp_uru(65000, 100, 1.0) - 65636.0).abs() < 2.0);
         // 0 -> 100 com alpha 0.5 = 50.
         assert!((lerp_uru(0, 100, 0.5) - 50.0).abs() < 1e-3);
         assert_eq!(clamp_tick_dt(5.0), 0.1);

@@ -119,6 +119,14 @@ impl InputQueue {
     }
 }
 
+/// Tamanho de um notch de roda em unidades de `deltaY` acumuladas.
+///
+/// O `wheel` do navegador chega em pixels (deltaMode 0), linhas (1) ou
+/// paginas (2); o runtime normaliza os tres para "1 notch = 1 passo" e usa
+/// este valor como divisor. `100.0` vinha de assumir pixels crus num
+/// trackpad, o que descartava quase todo notch de mouse.
+pub const WHEEL_NOTCH: f32 = 1.0;
+
 /// Acumulador de mouse look entre frames.
 ///
 /// O `mousemove` chega muitas vezes por frame; somar os `movementX/Y` crus
@@ -165,10 +173,14 @@ impl MouseLook {
     }
 
     /// Consome a roda acumulada em passos inteiros (positivo = para baixo).
+    ///
+    /// Trabalha em **unidades de passo**, nao em pixels: 1 notch de roda vale
+    /// 1 passo, e um `deltaMode` de linha (`deltaY = ±3`) ainda tem chance de
+    /// fechar um passo com o resto guardado entre frames.
     pub fn take_wheel(&mut self) -> i32 {
-        let steps = (self.wheel / 100.0).round() as i32;
+        let steps = (self.wheel / WHEEL_NOTCH).round() as i32;
         // Zera o consumido mantendo o resto fracionario.
-        self.wheel -= steps as f32 * 100.0;
+        self.wheel -= steps as f32 * WHEEL_NOTCH;
         steps
     }
 
@@ -386,14 +398,15 @@ mod tests {
     #[test]
     fn wheel_builds_integer_steps_and_keeps_remainder() {
         let mut look = MouseLook::new();
-        look.add_wheel(100.0);
-        look.add_wheel(100.0);
+        // Um notch = um passo (o `on_wheel` ja divide pela altura da linha).
+        look.add_wheel(1.0);
+        look.add_wheel(1.0);
         assert_eq!(look.take_wheel(), 2);
-        look.add_wheel(40.0);
+        look.add_wheel(0.4);
         assert_eq!(look.take_wheel(), 0);
-        look.add_wheel(70.0);
+        look.add_wheel(0.7);
         assert_eq!(look.take_wheel(), 1);
-        look.add_wheel(-250.0);
+        look.add_wheel(-2.5);
         assert_eq!(look.take_wheel(), -2);
     }
 
