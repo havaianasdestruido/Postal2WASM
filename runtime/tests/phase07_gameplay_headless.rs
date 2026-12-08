@@ -40,7 +40,13 @@ use std::rc::Rc;
 
 #[test]
 fn walking_jumping_ducking_and_running_use_the_container_physics() {
-    let world = SimpleWorld::room();
+    let room = SimpleWorld::room();
+    // O pilar em `x=200` interromperia a corrida antes do fim: a comparacao
+    // andar x correr usa a mesma sala sem obstaculos.
+    let world = SimpleWorld {
+        obstacles: Vec::new(),
+        ..SimpleWorld::room()
+    };
     let cfg = MovementConfig::default();
     let mut session = PlayerSession::new(SessionConfig::default());
     session.spawn([0.0, 0.0, 0.0], (0, 0, 0));
@@ -124,7 +130,7 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     let mut wall = PlayerSession::new(SessionConfig::default());
     wall.spawn([400.0, 0.0, 0.0], (0, 0, 0));
     for _ in 0..240 {
-        wall.tick(&walk, false, &world, None, false, false, 1.0 / 60.0);
+        wall.tick(&walk, false, &room, None, false, false, 1.0 / 60.0);
     }
     assert!(
         wall.body.position[0] <= 500.0,

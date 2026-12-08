@@ -803,7 +803,7 @@ impl WgpuRenderer {
         // Com `?capture=1` o resultado vai para uma textura propria, que e
         // copiada para a CPU para os testes de fumaca. A passada de HUD
         // continua indo para a superficie.
-        let mut capture_target = self.prepare_capture();
+        let capture_target = self.prepare_capture();
         {
             let bg = self.screen_bind_group(&scene_view, &bloom_a_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
