@@ -246,7 +246,9 @@ impl State {
             self.request_pointer_lock();
         }
 
-        if self.document.fullscreen_element().is_none() {
+        // Em `?offscreen=1`, Chromium headless + SwiftShader derruba o device WebGPU se tocar a
+        // swapchain/fullscreen do canvas; mantem em modo janela sem pedir `requestFullscreen()`.
+        if !self.opts.offscreen && self.document.fullscreen_element().is_none() {
             if let Err(e) = self.canvas.request_fullscreen() {
                 if self.debug {
                     web_sys::console::log_1(

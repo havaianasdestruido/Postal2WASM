@@ -256,15 +256,17 @@ jobs:
             await target.keyboard.down('KeyW');
             await target.keyboard.press('Space');
             let metrics = null;
+            let capture = null;
             for (let i = 0; i < 24; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
-              if (metrics && metrics.frames > 25 && metrics.totalTicks > 10) break;
+              capture = await read(target, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.frames > 25 && metrics.totalTicks > 10 && capture) break;
             }
             await target.keyboard.up('KeyW');
             results.phase07 = {
               metrics,
-              capture: await read(target, '__POSTAL2_CAPTURE__'),
+              capture,
               lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
             };
           }

@@ -1509,12 +1509,16 @@ mod tests {
         world.input.pointer_locked = true;
         let start_pos = world.curr_pose.feet_pos;
 
-        // 1. Anda p/ frente (`KeyW`) + pula (`Space`) durante 20 ticks fixos.
+        // 1. Anda p/ frente (`KeyW`) no chao durante 10 ticks fixos, depois pula (`Space`) por mais 15 ticks.
         world.input.on_dom_key("KeyW", true, false);
-        world.input.on_dom_key("Space", true, false);
         let mut now_ms = 0.0;
+        for _ in 0..10 {
+            now_ms += 1000.0 / 60.0;
+            let _ = world.frame_update(now_ms, 90.0);
+        }
+        world.input.on_dom_key("Space", true, false);
         let mut peaked_air = false;
-        for _ in 0..20 {
+        for _ in 0..15 {
             now_ms += 1000.0 / 60.0;
             let _ = world.frame_update(now_ms, 90.0);
             if world.curr_pose.feet_pos[2] > 20.0 {
@@ -1527,7 +1531,7 @@ mod tests {
         let moved_dist = ((world.curr_pose.feet_pos[0] - start_pos[0]).powi(2)
             + (world.curr_pose.feet_pos[1] - start_pos[1]).powi(2))
         .sqrt();
-        assert!(moved_dist > 60.0, "jogador deve ter caminhado: dist={moved_dist}");
+        assert!(moved_dist > 100.0, "jogador deve ter caminhado: dist={moved_dist}");
         assert!(peaked_air, "jogador deve ter pulado acima do solo");
 
         // 2. Mira diretamente p/ o primeiro alvo vivo e atira com `LeftMouse`.
