@@ -23,11 +23,13 @@ jobs:
           set +e
           cd runtime
           P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests > /tmp/test.log 2>&1
+          exit 0
       - name: wasm32 build
         run: |
           set +e
           cd runtime
           cargo check --target wasm32-unknown-unknown > /tmp/wasm.log 2>&1
+          exit 0
       - name: publish log to branch
         # `set +e`: grep sem match retorna 1 e, sob `bash -e`, abortava a step.
         run: |
