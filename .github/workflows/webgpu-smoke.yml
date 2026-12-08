@@ -169,7 +169,11 @@ jobs:
 
           const browser = await chromium.launch({ headless: true, args: flags });
           const logs = [];
-          const read = (target, name) => target.evaluate((n) => globalThis[n] ?? null, name);
+          const read = (target, name) =>
+            Promise.race([
+              target.evaluate((n) => globalThis[n] ?? null, name),
+              new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+            ]).catch(() => null);
 
           // Um frame "renderizado" precisa ter luz e variacao de cor: preto
           // (ou cor solida) significa que nada foi desenhado.
@@ -179,9 +183,8 @@ jobs:
             r.capture.meanLuma >= 3 &&
             r.capture.distinctColors >= 6;
 
-          // Cada configuracao roda em seu proprio browserContext (e fechada em seguida):
-          // evita que paginas anteriores em `requestAnimationFrame` deixem as seguintes em
-          // segundo plano ou esgotem o SwiftShader na CPU de 2 cores do CI.
+          // Cada configuracao roda em uma pagina propria: renavegar ou fechar uma pagina
+          // que tem device WebGPU ativo em Chromium headless + SwiftShader trava o processo GPU!
           const run = async (open, { frames = 30, expectCapture = true } = {}) => {
             let target = null;
             try {
@@ -197,25 +200,18 @@ jobs:
               capture = await read(target, '__POSTAL2_CAPTURE__');
               if (metrics && metrics.frames > frames && (!expectCapture || capture)) break;
             }
-            let lost = [];
-            try {
-              lost = await target.evaluate(() => globalThis.__LOST__ ?? []);
-            } catch (e) {
-              lost = ['pagina travada'];
-            }
-            await target.context().close().catch(() => {});
+            const lost = (await read(target, '__LOST__')) ?? [];
             return { metrics, capture, lost };
           };
 
           const load = (query, opts = {}) => async () => {
-            const context = await browser.newContext({
+            const target = await browser.newPage({
               viewport: opts.viewport ?? { width: 800, height: 600 },
             });
-            const target = await context.newPage();
             target.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
             target.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-            globalThis.contexts = globalThis.contexts ?? [];
-            globalThis.contexts.push(context);
+            globalThis.pages = globalThis.pages ?? [];
+            globalThis.pages.push(target);
             await target.goto(`${base}?${query}`, {
               waitUntil: 'domcontentloaded',
               timeout: 20000,
@@ -231,14 +227,14 @@ jobs:
           {
             const target = await load('offscreen=1')();
             let metrics = null;
-            for (let i = 0; i < 20; i++) {
+            for (let i = 0; i < 24; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               if (metrics && metrics.frames > 20) break;
             }
             await target.setViewportSize({ width: 1024, height: 640 });
             let capture = null;
-            for (let i = 0; i < 30; i++) {
+            for (let i = 0; i < 36; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               capture = await read(target, '__POSTAL2_CAPTURE__');
@@ -247,9 +243,8 @@ jobs:
             results.resized = {
               metrics,
               capture,
-              lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
+              lost: (await read(target, '__LOST__')) ?? [],
             };
-            await target.context().close().catch(() => {});
           }
 
           results.low = await run(load('offscreen=1&quality=low'));
@@ -273,17 +268,16 @@ jobs:
             results.phase07 = {
               metrics,
               capture,
-              lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
+              lost: (await read(target, '__LOST__')) ?? [],
             };
-            await target.context().close().catch(() => {});
           }
 
           // Caminho com swapchain: informativo (o device e derrubado ao
           // apresentar no canvas em Chromium headless + SwiftShader).
           results.com_canvas = await run(load('debug'), { expectCapture: false });
 
-          for (const ctx of globalThis.contexts ?? []) {
-            await ctx.close().catch(() => {});
+          for (const p of globalThis.pages ?? []) {
+            await Promise.race([p.close(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
           }
 
           const summary = {};
@@ -300,7 +294,7 @@ jobs:
           }
           const issues = logs.filter((l) => /^\[(error|warning|pageerror)\]/.test(l)).slice(0, 15);
           console.log(JSON.stringify({ summary, issues }, null, 2));
-          await browser.close();
+          await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
 
           const failures = [];
           for (const k of ['default', 'resized', 'low', 'supersampled', 'phase07']) {

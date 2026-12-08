@@ -239,9 +239,9 @@ impl State {
             self.world.input.menu_open = false;
         }
 
-        // Em qualquer clique com o menu fechado, pede Pointer Lock imediatamente (funciona
-        // tanto em fullscreen quanto dentro de iframe / janela normal onde fullscreen pode ser negado).
-        if from_click && !self.world.input.menu_open {
+        // Em qualquer clique com o menu fechado, pede Pointer Lock imediatamente (exceto em
+        // `?offscreen=1`, onde Chromium headless sem janela trava ou falha Pointer Lock).
+        if from_click && !self.world.input.menu_open && !self.opts.offscreen {
             self.pointer_lock_retries = 0;
             self.request_pointer_lock();
         }
