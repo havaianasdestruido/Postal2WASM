@@ -10,24 +10,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          repository: havaianasdestruido/p2unrealscript
+          path: p2script
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - name: host tests
         run: |
           cd runtime
-          cargo test --lib --tests --message-format=short > /tmp/test.log 2>&1 || true
-          tail -120 /tmp/test.log
-      - name: wasm32 check
+          P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests --message-format=short > /tmp/test.log 2>&1 || true
+          grep -E "^(test result|error|warning: unused|failures:)" /tmp/test.log | head -40
+      - name: wasm32 build
         run: |
           cd runtime
           cargo check --target wasm32-unknown-unknown --message-format=short > /tmp/wasm.log 2>&1 || true
-          tail -120 /tmp/wasm.log
+          grep -E "^src.*error|^error" /tmp/wasm.log | head -40
       - name: publish log to branch
         run: |
-          { echo "=== HOST TESTS ==="; cat /tmp/test.log; echo "=== WASM32 CHECK ==="; cat /tmp/wasm.log; } > ./ci-diag.log
+          { echo "=== HOST TESTS ==="; grep -E "^(test result|error|failures:)|^---- " /tmp/test.log; grep -A4 "^---- " /tmp/test.log | head -80; echo "=== WASM32 ==="; grep -E "^src|^error" /tmp/wasm.log; } > ./ci-diag.log
           git config user.name "ci-diag"
           git config user.email "ci-diag@example.com"
           git add ci-diag.log
-          git commit -m "ci-diag: test + wasm32 log" || true
+          git commit -m "ci-diag: resultado completo" || true
           git push || true
