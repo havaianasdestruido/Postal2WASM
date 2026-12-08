@@ -25,11 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout p2unrealscript fork
+        uses: actions/checkout@v4
+        with:
+          repository: havaianasdestruido/p2unrealscript
+          ref: master
+          path: p2script
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Host tests
+        env:
+          P2SCRIPT_DIR: ${{ github.workspace }}/p2script
         run: |
           set +e
           cargo test --manifest-path runtime/Cargo.toml > /tmp/host.txt 2>&1
