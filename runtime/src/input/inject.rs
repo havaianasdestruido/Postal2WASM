@@ -189,23 +189,24 @@ pub fn process_player_input(
         strafe += raw.a_base_x + smooth_x;
         turn = 0.0;
     }
-    raw.a_base_x = 0.0;
+    // `aBaseX/Y` **nao** sao zerados aqui: o `begin_tick` os recalcula das
+    // teclas seguradas todo tick, e mante-los deixa `process` idempotente
+    // (util em testes e no caminho `?debug` que processa duas vezes).
 
     // `aLookUp = aMouseY` (invertido por `bInvertMouse`) com o `bLook` do
     // controller; o `aUp` e o eixo vertical de escada/agua (`aBaseZ`).
-    let mut look_up = smooth_y;
+    let look_up = smooth_y;
     // `aForward = aBaseY` — o eixo e recalculado todo tick a partir das
     // teclas seguradas (ver `InputSource::begin_tick`).
-    let mut forward = raw.a_base_y;
-    raw.a_base_y = 0.0;
+    let forward = raw.a_base_y;
 
     // `bFreeLook`: eixo Y do teclado vira olhar vertical.
     let up = raw.a_up + raw.a_base_z;
-    raw.a_base_z = 0.0;
 
     let out = ProcessedInput {
         a_forward: clamp_axis(forward),
-        a_strafe: clamp_axis(strafe),
+        // O strafe pode vir do mouse (`aMouseX`), entao usa o limite de olhar.
+        a_strafe: clamp_look_axis(strafe),
         a_turn: clamp_look_axis(turn),
         a_look_up: clamp_look_axis(look_up),
         a_up: clamp_axis(up),
@@ -493,10 +494,11 @@ impl InputSource {
         // Roda acumulada (dois `add_wheel` no mesmo frame = uma troca).
         let wheel = self.look.take_wheel();
         if wheel != 0 {
+            // `deltaY > 0` (roda para baixo) = proxima arma, como no UE2.
             let action = if wheel > 0 {
-                GameAction::PrevWeapon
-            } else {
                 GameAction::NextWeapon
+            } else {
+                GameAction::PrevWeapon
             };
             self.press_action(&action, &mut execs);
             self.release_action(&action);

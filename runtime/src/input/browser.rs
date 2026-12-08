@@ -127,9 +127,6 @@ impl InputQueue {
 /// trackpad, o que descartava quase todo notch de mouse.
 pub const WHEEL_NOTCH: f32 = 1.0;
 
-/// Meio notch: o acumulador so fecha um passo quando passa disto.
-const WHEEL_HALF_STEP: f32 = 0.5;
-
 /// Acumulador de mouse look entre frames.
 ///
 /// O `mousemove` chega muitas vezes por frame; somar os `movementX/Y` crus
@@ -181,22 +178,16 @@ impl MouseLook {
     /// 1 passo, e um `deltaMode` de linha (`deltaY = ±3`) ainda tem chance de
     /// fechar um passo com o resto guardado entre frames.
     pub fn take_wheel(&mut self) -> i32 {
-        // Passo a passo: um notch inteiro sempre conta, mesmo que chegue
-        // acompanhado de uma fracao que arredondaria para o mesmo passo
-        // (ex.: 1.0 + 0.4 = 1.4 nao pode "perder" o notch).
         if !self.wheel.is_finite() {
             self.wheel = 0.0;
             return 0;
         }
-        if self.wheel >= WHEEL_HALF_STEP {
-            self.wheel -= WHEEL_NOTCH;
-            return 1;
-        }
-        if self.wheel <= -WHEEL_HALF_STEP {
-            self.wheel += WHEEL_NOTCH;
-            return -1;
-        }
-        0
+        // Todos os notches acumulados no tick viram passos de uma vez (dois
+        // notches entre dois ticks = duas trocas de arma), e o resto
+        // fracionario fica para o proximo.
+        let steps = (self.wheel / WHEEL_NOTCH).round() as i32;
+        self.wheel -= steps as f32 * WHEEL_NOTCH;
+        steps
     }
 
     /// Roda pendente sem consumir (em notches; para HUD/testes).
@@ -426,8 +417,10 @@ mod tests {
         assert_eq!(look.take_wheel(), 0, "meio passo ainda nao conta");
         look.add_wheel(0.7);
         assert_eq!(look.take_wheel(), 1, "1.1 notches = 1 passo");
-        look.add_wheel(-2.5);
+        look.add_wheel(-2.4);
         assert_eq!(look.take_wheel(), -2);
+        // O resto fracionario nao se perde.
+        assert!((look.pending_wheel() + 0.4).abs() < 1e-4, "{look:?}");
     }
 
     #[test]
