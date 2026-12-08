@@ -4,11 +4,7 @@
 [1m[92m      Adding[0m console_error_panic_hook v0.1.6 [1m[33m(available: v0.1.7)[0m
 [1m[92m      Adding[0m wgpu v30.0.2 [1m[33m(available: v31.0.1)[0m
 [1m[92m   Compiling[0m postal2-runtime v0.0.0 (/home/runner/work/Postal2WASM/Postal2WASM/runtime)
-src/input/inject.rs:196:9: [1m[33mwarning[0m: variable does not need to be mutable
-src/input/inject.rs:199:9: [1m[33mwarning[0m: variable does not need to be mutable
-[1m[33mwarning[0m: `postal2-runtime` (lib test) generated 2 warnings (run `cargo fix --lib -p postal2-runtime --tests` to apply 2 suggestions)
-[1m[33mwarning[0m: `postal2-runtime` (lib) generated 2 warnings (2 duplicates)
-[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 14.18s
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 14.67s
 [1m[92m     Running[0m unittests src/lib.rs (target/debug/build/postal2-runtime/0dee1eae2a65f0a7/out/postal2_runtime-0dee1eae2a65f0a7)
 
 running 306 tests
@@ -17,33 +13,33 @@ test audio::bridge::tests::install_and_uninstall_thread_bridge ... ok
 test audio::bridge::tests::known_bank_entry_sets_real_duration ... ok
 test audio::bridge::tests::music_handles_start_and_stop ... ok
 test audio::bridge::tests::pending_decode_queue_dedups ... ok
-test audio::bridge::tests::play_sound_args_follow_ue_contract ... ok
 test audio::bridge::tests::play_sound_defaults_come_from_transient_props ... ok
 test audio::bridge::tests::sound_slot_maps_to_category_and_priority ... ok
-test audio::bridge::tests::stop_all_music_clears_handles ... ok
-test audio::bridge::tests::tick_returns_mixer_commands ... ok
-test audio::bridge::tests::volume_255_is_normalized ... ok
+test audio::bridge::tests::play_sound_args_follow_ue_contract ... ok
 test audio::bridge::tests::play_sound_registers_voice_and_default_duration ... ok
+test audio::bridge::tests::tick_returns_mixer_commands ... ok
+test audio::bridge::tests::stop_all_music_clears_handles ... ok
+test audio::bridge::tests::volume_255_is_normalized ... ok
 test audio::bridge::tests::zone_change_updates_reverb_once ... ok
-test audio::bridge::tests::decode_sound_data_registers_metadata ... ok
 test audio::codec::tests::adpcm_with_signal_produces_bounded_output ... ok
+test audio::bridge::tests::decode_sound_data_registers_metadata ... ok
 test audio::codec::tests::codec_tags_map_to_known_codecs ... ok
 test audio::codec::tests::ogg_container_is_parsed_with_metadata_and_crc ... ok
 test audio::codec::tests::ogg_without_vorbis_id_is_rejected ... ok
 test audio::codec::tests::pcm16_is_decoded_and_clamped ... ok
 test audio::codec::tests::pcm8_is_decoded_around_128 ... ok
-test audio::codec::tests::stereo_pcm_interleaves_channels ... ok
 test audio::codec::tests::music_inspect_returns_ogg_info ... ok
+test audio::codec::tests::stereo_pcm_interleaves_channels ... ok
 test audio::codec::tests::vorbis_delegated_sound_reports_unsupported_with_info ... ok
-test audio::codec::tests::silent_and_beep_fallbacks_have_expected_shape ... ok
-test audio::codec::tests::wave_header_is_stripped ... ok
 test audio::codec::tests::xbox_adpcm_block_decodes_36_samples_per_channel ... ok
+test audio::codec::tests::wave_header_is_stripped ... ok
 test audio::mixer::tests::category_gains_multiply_master ... ok
+test audio::codec::tests::silent_and_beep_fallbacks_have_expected_shape ... ok
 test audio::mixer::tests::distance_attenuation_matches_ue_falloff ... ok
 test audio::mixer::tests::ini_section_applies_percent_or_fraction ... ok
 test audio::mixer::tests::listener_updates_and_positional_gain_tracks_distance ... ok
-test audio::mixer::tests::looping_voices_persist ... ok
 test audio::mixer::tests::music_plays_loops_and_stops_with_fade ... ok
+test audio::mixer::tests::looping_voices_persist ... ok
 test audio::mixer::tests::non_looping_voices_end_and_emit_stop ... ok
 test audio::mixer::tests::play_emits_command_and_counts ... ok
 test audio::mixer::tests::reverb_change_emits_command_only_once ... ok
@@ -78,8 +74,8 @@ test input::bindings::tests::ue_names_parse_to_the_same_keys ... ok
 test input::bindings::tests::unknown_commands_survive_as_exec ... ok
 test input::browser::tests::gamepad_standard_layout_maps_face_buttons ... ok
 test input::browser::tests::input_queue_drains_events_in_order ... ok
-test input::browser::tests::input_queue_is_bounded ... ok
 test input::browser::tests::key_capture_respects_pointer_lock_and_reserved_keys ... ok
+test input::browser::tests::input_queue_is_bounded ... ok
 test input::browser::tests::keyboard_lock_only_in_fullscreen ... ok
 test input::browser::tests::mouse_buttons_map_to_ue_keys ... ok
 test input::browser::tests::mouse_look_accumulates_and_resets ... ok
@@ -88,16 +84,15 @@ test input::browser::tests::wheel_builds_integer_steps_and_keeps_remainder ... F
 test input::inject::tests::blocked_keys_do_not_leak_into_movement ... ok
 test input::inject::tests::default_binds_move_with_wasd ... ok
 test input::inject::tests::exec_actions_fire_once_per_press ... ok
-test input::inject::tests::ini_overrides_default_binds ... ok
 test input::inject::tests::invert_y_and_smoothing_strength ... ok
-test input::inject::tests::mouse_look_scales_with_fov_and_sensitivity ... ok
+test input::inject::tests::ini_overrides_default_binds ... ok
 test input::inject::tests::opposite_keys_cancel ... ok
 test input::inject::tests::process_is_safe_with_bad_input ... ok
-test input::inject::tests::space_jump_ctrl_duck_shift_run ... ok
-test input::inject::tests::reload_and_wheel_and_fire ... FAILED
-test input::inject::tests::strafe_mode_sends_mouse_x_to_strafe ... FAILED
+test input::inject::tests::mouse_look_scales_with_fov_and_sensitivity ... ok
+test input::inject::tests::reload_and_wheel_and_fire ... ok
+test input::inject::tests::strafe_mode_sends_mouse_x_to_strafe ... ok
 test input::inject::tests::ui_open_blocks_movement_and_releases_keys ... ok
-test input::keys::tests::browser_reserved_keys_are_documented ... ok
+test input::inject::tests::space_jump_ctrl_duck_shift_run ... ok
 test input::keys::tests::game_actions_have_expected_ue_keys ... ok
 test input::keys::tests::round_trip_code_and_ue_key ... ok
 test input::keys::tests::ue_names_match_the_ini_bindings ... ok
@@ -113,23 +108,23 @@ test package::objects::tests::parses_sound_music_level_material_terrain_prefab_a
 test package::objects::tests::parses_texture_and_static_mesh ... ok
 test package::tests::parses_header_tables_and_lists_objects ... ok
 test package::tests::rejects_invalid_magic ... ok
+test input::keys::tests::browser_reserved_keys_are_documented ... ok
 test player::movement::tests::cannot_stand_up_under_the_ceiling ... ok
 test player::movement::tests::ground_height_finds_box_top ... ok
 test player::movement::tests::ducking_lowers_eye_and_slows_movement ... ok
 test player::movement::tests::jumping_leaves_ground_and_lands_back ... ok
 test player::movement::tests::obstacle_blocks_and_step_up_is_limited ... ok
-test player::movement::tests::jump_never_exceeds_the_platform ... ok
 test player::movement::tests::sprint_is_faster_than_walk ... ok
+test player::movement::tests::jump_never_exceeds_the_platform ... ok
+test player::movement::tests::walking_forward_moves_along_yaw_and_stops_at_wall ... ok
 test player::movement::tests::zero_dt_is_a_noop ... ok
 test player::session::tests::camera_interpolation_is_between_ticks ... ok
-test player::movement::tests::walking_forward_moves_along_yaw_and_stops_at_wall ... ok
-test player::session::tests::hud_lines_report_weapon_and_position ... ok
 test player::session::tests::empty_mag_stops_firing_until_reload ... ok
+test player::session::tests::hud_lines_report_weapon_and_position ... ok
 test player::session::tests::firing_spawns_shots_and_respects_cadence ... ok
 test player::session::tests::jump_and_land_are_reported ... ok
-test player::session::tests::input_source_drives_the_session ... FAILED
-test player::session::tests::mouse_turn_rotates_camera_with_pitch_limit ... ok
 test player::session::tests::shot_hits_target_in_front ... ok
+test player::session::tests::input_source_drives_the_session ... ok
 test player::session::tests::shot_sounds_reach_the_audio_bridge ... ok
 test player::session::tests::sounds_can_be_disabled ... ok
 test player::session::tests::target_behind_does_not_block_shot ... ok
@@ -155,12 +150,13 @@ test renderer::bsp::tests::surf_interleaved_layout ... ok
 test renderer::bsp::tests::serialize_parse_roundtrip ... ok
 test renderer::bsp::tests::surf_new_computes_normal_and_fan ... ok
 test renderer::bsp::tests::visible_surfaces_filters_by_zone ... ok
-test renderer::bsp::tests::visible_zones_follows_portals ... ok
 test renderer::bsp::tests::zone_at_finds_nearest_surface_zone ... ok
+test renderer::bsp::tests::visible_zones_follows_portals ... ok
 test renderer::camera::tests::camera_uniforms_layout ... ok
 test renderer::camera::tests::default_camera_looks_along_positive_x ... ok
-test renderer::camera::tests::frustum_aabb_test ... ok
+test player::session::tests::mouse_turn_rotates_camera_with_pitch_limit ... ok
 test renderer::camera::tests::frustum_contains_point_in_front ... ok
+test renderer::camera::tests::frustum_aabb_test ... ok
 test renderer::camera::tests::frustum_respects_near_and_far ... ok
 test renderer::camera::tests::pitch_up_looks_up ... ok
 test renderer::camera::tests::rad_to_uru_roundtrip_for_camera ... ok
@@ -174,30 +170,30 @@ test renderer::canvas2d::tests::to_vertices_produces_quads ... ok
 test renderer::capture::tests::alpha_is_ignored ... ok
 test renderer::capture::tests::bg_r_swaps_red_and_blue ... ok
 test renderer::capture::tests::black_frame_is_detected ... ok
+test renderer::capture::tests::gradient_frame_is_rendered ... ok
 test renderer::capture::tests::row_alignment_matches_webgpu_rules ... ok
 test renderer::capture::tests::padding_between_rows_is_ignored ... ok
-test renderer::capture::tests::gradient_frame_is_rendered ... ok
 test renderer::capture::tests::short_buffer_is_rejected ... ok
 test renderer::framegraph::tests::build_creates_all_targets_and_passes ... ok
 test renderer::framegraph::tests::build_without_bloom_has_fewer_passes ... ok
 test renderer::framegraph::tests::internal_resolution_scales_targets ... ok
-test renderer::framegraph::tests::topological_order_respects_dependencies ... ok
 test renderer::framegraph::tests::validate_rejects_read_before_write ... ok
+test renderer::framegraph::tests::topological_order_respects_dependencies ... ok
 test renderer::framegraph::tests::validate_rejects_unknown_target ... ok
-test renderer::capture::tests::uniform_color_frame_is_not_rendered ... ok
 test renderer::input::tests::forward_input_moves_along_positive_x ... ok
-test renderer::input::tests::input_state_tracks_opposite_keys ... ok
 test renderer::input::tests::key_mapping_covers_wasd_and_arrows ... ok
+test renderer::input::tests::input_state_tracks_opposite_keys ... ok
+test renderer::capture::tests::uniform_color_frame_is_not_rendered ... ok
 test renderer::input::tests::looking_up_moves_forward_upward ... ok
-test renderer::input::tests::opposite_keys_cancel_out ... ok
 test renderer::input::tests::mouse_right_turns_right_and_down_looks_down ... ok
-test renderer::input::tests::pitch_is_clamped_to_the_limit ... ok
+test renderer::input::tests::opposite_keys_cancel_out ... ok
 test renderer::input::tests::sprint_multiplies_speed ... ok
+test renderer::input::tests::pitch_is_clamped_to_the_limit ... ok
 test renderer::input::tests::strafe_uses_right_axis_and_up_uses_world_z ... ok
+test renderer::input::tests::yaw_wraps_around_full_turn ... ok
 test renderer::input::tests::zero_dt_or_no_input_keeps_camera_still ... ok
 test renderer::lightmap::tests::ambient_light_is_constant ... ok
 test renderer::lightmap::tests::directional_light_uses_normal_dot ... ok
-test renderer::input::tests::yaw_wraps_around_full_turn ... ok
 test renderer::lightmap::tests::light_type_names ... ok
 test renderer::lightmap::tests::lights_uniforms_layout_and_clamp ... ok
 test renderer::lightmap::tests::pack_overflow_goes_to_origin ... ok
@@ -206,29 +202,29 @@ test renderer::lightmap::tests::point_light_attenuates_with_distance ... ok
 test renderer::lightmap::tests::required_atlas_size_grows_with_area ... ok
 test renderer::lightmap::tests::spot_light_respects_cone ... ok
 test renderer::material::tests::combiner_apply_multiply_add_lerp ... ok
+test renderer::material::tests::combiner_ops_from_names ... ok
 test renderer::material::tests::compile_cubemap_and_projector ... ok
 test renderer::material::tests::compile_final_blend_sets_blend ... ok
-test renderer::material::tests::combiner_ops_from_names ... ok
 test renderer::material::tests::compile_shader_sets_specular_mode ... ok
 test renderer::material::tests::compile_texture_and_color_modifier ... ok
+test renderer::material::tests::material_uniforms_layout ... ok
 test renderer::material::tests::mode_from_u32_roundtrip ... ok
 test renderer::material::tests::transparency_classification ... ok
-test renderer::material::tests::material_uniforms_layout ... ok
 test renderer::material::tests::uv_oscillator_uses_sin_cos ... ok
 test renderer::material::tests::uv_panner_accumulates_with_time ... ok
 test renderer::material::tests::uv_rotator_and_scaler_compose ... ok
+test renderer::math::tests::deg_rad_roundtrip ... ok
 test renderer::math::tests::identity_and_translation ... ok
 test renderer::math::tests::look_at_looks_down_negative_z ... ok
-test renderer::math::tests::deg_rad_roundtrip ... ok
 test renderer::math::tests::mul_applies_right_operand_first ... ok
 test renderer::math::tests::normal_matrix_handles_nonuniform_scale ... ok
+test renderer::math::tests::normal_matrix_handles_uniform_scale ... ok
 test renderer::math::tests::normal_matrix_singular_falls_back_to_identity ... ok
 test renderer::math::tests::perspective_maps_near_far_to_zero_one ... ok
-test renderer::math::tests::normal_matrix_handles_uniform_scale ... ok
 test renderer::math::tests::transpose_is_involution ... ok
 test renderer::math::tests::trs_with_zero_rotation_is_translate_scale ... ok
-test renderer::math::tests::vec3_ops ... ok
 test renderer::math::tests::trs_yaw_90_rotates_forward_to_left ... ok
+test renderer::math::tests::vec3_ops ... ok
 test renderer::mesh::tests::anim_oscillates_spine ... ok
 test renderer::mesh::tests::attach_to_bone_composes_offset ... ok
 test renderer::mesh::tests::bind_pose_skinning_is_identity ... ok
@@ -236,54 +232,54 @@ test renderer::mesh::tests::bone_uniform_has_max_bones ... ok
 test renderer::mesh::tests::box_has_24_vertices_and_36_indices ... ok
 test renderer::mesh::tests::from_package_converts_vertices ... ok
 test renderer::mesh::tests::plane_faces_up ... ok
-test renderer::mesh::tests::stub_ragdoll_never_assumes ... ok
 test renderer::mesh::tests::skinned_interleaved_layout ... ok
-test renderer::options::tests::capture_flag_is_opt_in ... ok
+test renderer::mesh::tests::stub_ragdoll_never_assumes ... ok
 test renderer::options::tests::clamped_limits_values ... ok
+test renderer::options::tests::capture_flag_is_opt_in ... ok
 test renderer::options::tests::default_game_is_1080p_ready ... ok
 test renderer::options::tests::empty_query_keeps_defaults ... ok
 test renderer::options::tests::from_ini_ignores_other_sections_and_bad_values ... ok
-test renderer::options::tests::ini_roundtrip ... ok
-test renderer::options::tests::msaa_only_allows_the_guaranteed_counts ... ok
 test renderer::options::tests::internal_size_scales ... ok
+test renderer::options::tests::ini_roundtrip ... ok
 test renderer::options::tests::offscreen_implies_capture ... ok
+test renderer::options::tests::msaa_only_allows_the_guaranteed_counts ... ok
 test renderer::options::tests::quality_names ... ok
 test renderer::options::tests::quality_presets_apply ... ok
-test renderer::options::tests::query_string_overrides_options ... ok
-test renderer::options::tests::query_string_preset_only_aplica_sem_chaves_explicitas ... ok
 test renderer::options::tests::query_string_is_validated ... ok
+test renderer::options::tests::query_string_preset_only_aplica_sem_chaves_explicitas ... ok
 test renderer::particles::tests::billboard_layout_and_indices ... ok
+test renderer::options::tests::query_string_overrides_options ... ok
 test renderer::particles::tests::blood_and_sparks_presets ... ok
-test renderer::particles::tests::invalid_dt_is_ignored ... ok
 test renderer::particles::tests::spawns_and_kills_particles ... ok
 test renderer::particles::tests::gravity_pulls_particles_down ... ok
+test renderer::particles::tests::invalid_dt_is_ignored ... ok
 test renderer::post::tests::bloom_bright_thresholds ... ok
 test renderer::post::tests::desaturate_blends_to_luminance ... ok
+test renderer::post::tests::post_uniforms_layout ... ok
 test renderer::post::tests::presets_are_sane ... ok
 test renderer::post::tests::tonemap_maps_black_and_white ... ok
-test renderer::post::tests::post_uniforms_layout ... ok
 test renderer::scene::tests::aabb_transform_and_radius ... ok
 test renderer::scene::tests::cull_removes_behind_camera ... ok
 test renderer::scene::tests::demo_camera_orbits ... ok
-test renderer::scene::tests::from_level_culls_by_zone_visibility ... ok
 test renderer::scene::tests::demo_scene_has_all_item_types ... ok
+test renderer::scene::tests::from_level_culls_by_zone_visibility ... ok
 test renderer::scene::tests::from_level_instantiates_actors ... ok
 test renderer::scene::tests::from_level_uses_visible_zone_surfaces_and_fog ... ok
 test renderer::shaders::tests::bone_uniform_matches_buffer ... ok
-test renderer::scene::tests::opaque_and_transparent_split ... ok
 test renderer::shaders::tests::camera_uniform_fits_buffer ... ok
+test renderer::scene::tests::opaque_and_transparent_split ... ok
 test renderer::shaders::tests::canvas_shader_declares_font_bindings ... ok
-test renderer::shaders::tests::entry_points_used_by_the_pipelines_exist ... ok
 test renderer::shaders::tests::eu2_material_modes_are_translated ... ok
+test renderer::shaders::tests::entry_points_used_by_the_pipelines_exist ... ok
 test renderer::shaders::tests::light_stride_matches_rust_layout ... ok
 test renderer::shaders::tests::model_uniform_is_two_matrices ... ok
 test renderer::shaders::tests::material_uniform_matches_rust_layout ... ok
-test renderer::shaders::tests::post_uniform_fits_buffer ... ok
 test renderer::shaders::tests::screen_shader_declares_expected_bindings ... ok
-test renderer::shaders::tests::vertex_locations_match_the_rust_vertex_layouts ... ok
-test renderer::shaders::tests::world_shader_declares_expected_bindings ... ok
 test renderer::shaders::tests::sky_uniform_matches_rust_layout ... ok
+test renderer::shaders::tests::post_uniform_fits_buffer ... ok
+test renderer::shaders::tests::vertex_locations_match_the_rust_vertex_layouts ... ok
 test renderer::sky::tests::apply_fog_blends_toward_fog_color ... ok
+test renderer::shaders::tests::world_shader_declares_expected_bindings ... ok
 test renderer::sky::tests::corona_attenuates_with_distance ... ok
 test renderer::sky::tests::fog_factor_grows_with_distance ... ok
 test renderer::sky::tests::sky_gradient_zenith_vs_horizon ... ok
@@ -297,163 +293,143 @@ test renderer::textures::tests::checkerboard_alternates ... ok
 test renderer::textures::tests::decodes_bgra8_swaps_channels ... ok
 test renderer::textures::tests::decodes_dxt1_solid_block ... ok
 test renderer::textures::tests::decodes_dxt1_transparent_index ... ok
-test renderer::textures::tests::decodes_p8_as_luminance ... ok
-test renderer::textures::tests::decodes_rgba8 ... ok
 test renderer::textures::tests::decodes_dxt5_alpha_interpolation ... ok
+test renderer::textures::tests::decodes_p8_as_luminance ... ok
 test renderer::textures::tests::fallback_is_magenta_checker ... ok
-test shapes::tests::rotation_preserves_vertex_count_and_colors ... ok
+test renderer::textures::tests::decodes_rgba8 ... ok
 test shapes::tests::quarter_turn_maps_x_to_y ... ok
+test shapes::tests::rotation_preserves_vertex_count_and_colors ... ok
 test shapes::tests::zero_angle_is_identity ... ok
 test sizing::tests::applies_device_pixel_ratio ... ok
 test renderer::textures::tests::font_atlas_rasterizes_glyphs ... ok
 test sizing::tests::clamps_to_at_least_one_pixel ... ok
-test tests::runtime_version_is_bumped_for_phase_07 ... ok
 test sizing::tests::rounds_fractional_pixels ... ok
+test tests::runtime_version_is_bumped_for_phase_07 ... ok
 test vfs::tests::delete_and_remount_text_roundtrip ... ok
 test vfs::tests::layered_resolution_prefers_mods_then_assets_then_scripts ... ok
 test vm::int_loc::tests::loads_int_localization_and_public_entries ... ok
-test vm::compiler::tests::compiles_class_with_states_defaultproperties_and_usir ... ok
 test vm::object::tests::mark_and_sweep_collects_cycles_and_preserves_roots ... ok
+test vm::compiler::tests::compiles_class_with_states_defaultproperties_and_usir ... ok
 test vm::savegame::tests::usa_save_package_roundtrips_and_deletes_via_vfs ... ok
-test vm::ini::tests::bootstrap_and_roundtrip_postal2_and_user_ini_in_vfs ... ok
 test vm::value::tests::parses_malformed_and_nested_defaultproperty_literals ... ok
+test vm::ini::tests::bootstrap_and_roundtrip_postal2_and_user_ini_in_vfs ... ok
 test renderer::capture::tests::sampling_step_keeps_cost_bounded ... ok
 
 failures:
 
 ---- input::browser::tests::wheel_builds_integer_steps_and_keeps_remainder stdout ----
 
-thread 'input::browser::tests::wheel_builds_integer_steps_and_keeps_remainder' (2714) panicked at src/input/browser.rs:424:9:
-assertion `left == right` failed
-  left: 1
- right: 2
+thread 'input::browser::tests::wheel_builds_integer_steps_and_keeps_remainder' (2688) panicked at src/input/browser.rs:423:9:
+MouseLook { dx: 0.0, dy: 0.0, wheel: -0.3000002, samples: 0 }
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
----- input::inject::tests::reload_and_wheel_and_fire stdout ----
-
-thread 'input::inject::tests::reload_and_wheel_and_fire' (2724) panicked at src/input/inject.rs:797:9:
-assertion failed: execs.iter().any(|e| matches!(e, ExecRequest::Call(f) if f == "NextWeapon"))
-
----- input::inject::tests::strafe_mode_sends_mouse_x_to_strafe stdout ----
-
-thread 'input::inject::tests::strafe_mode_sends_mouse_x_to_strafe' (2726) panicked at src/input/inject.rs:843:9:
-ProcessedInput { a_forward: 0.0, a_strafe: 1.0, a_turn: 0.0, a_look_up: 0.0, a_up: 0.0, b_run: true, b_duck: false }
-
----- player::session::tests::input_source_drives_the_session stdout ----
-
-thread 'player::session::tests::input_source_drives_the_session' (2757) panicked at src/player/session.rs:996:9:
-input -> sessao andou 1.706667
 
 
 failures:
     input::browser::tests::wheel_builds_integer_steps_and_keeps_remainder
-    input::inject::tests::reload_and_wheel_and_fire
-    input::inject::tests::strafe_mode_sends_mouse_x_to_strafe
-    player::session::tests::input_source_drives_the_session
 
-test result: FAILED. 302 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: FAILED. 305 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
 
 [1m[91merror[0m: test failed, to rerun pass `--lib`
 === WASM32 CHECK ===
 [1m[92m Downloading[0m crates ...
-[1m[92m  Downloaded[0m cfg-if v0.1.10
-[1m[92m  Downloaded[0m bitflags v2.13.2
-[1m[92m  Downloaded[0m bytemuck v1.25.2
-[1m[92m  Downloaded[0m cfg-if v1.0.5
-[1m[92m  Downloaded[0m autocfg v1.5.1
-[1m[92m  Downloaded[0m futures-core v0.3.34
-[1m[92m  Downloaded[0m naga-types v30.0.2
+[1m[92m  Downloaded[0m arrayvec v0.7.9
+[1m[92m  Downloaded[0m futures-task v0.3.34
+[1m[92m  Downloaded[0m log v0.4.35
 [1m[92m  Downloaded[0m cfg_aliases v0.2.2
-[1m[92m  Downloaded[0m renderdoc-sys v1.1.0
+[1m[92m  Downloaded[0m document-features v0.2.12
+[1m[92m  Downloaded[0m cfg-if v1.0.5
+[1m[92m  Downloaded[0m futures-core v0.3.34
+[1m[92m  Downloaded[0m cfg-if v0.1.10
 [1m[92m  Downloaded[0m equivalent v1.0.3
 [1m[92m  Downloaded[0m bit-vec v0.9.1
-[1m[92m  Downloaded[0m bytemuck_derive v1.12.1
-[1m[92m  Downloaded[0m bit-set v0.10.0
-[1m[92m  Downloaded[0m futures-task v0.3.34
-[1m[92m  Downloaded[0m wasm-bindgen-shared v0.2.130
-[1m[92m  Downloaded[0m document-features v0.2.12
-[1m[92m  Downloaded[0m scopeguard v1.2.0
-[1m[92m  Downloaded[0m rustc-hash v1.1.0
-[1m[92m  Downloaded[0m wasm-bindgen-futures v0.4.80
 [1m[92m  Downloaded[0m lock_api v0.4.14
-[1m[92m  Downloaded[0m wgpu-naga-bridge v30.0.2
-[1m[92m  Downloaded[0m profiling v1.0.18
-[1m[92m  Downloaded[0m wasm-bindgen-macro v0.2.130
-[1m[92m  Downloaded[0m wgpu-core-deps-windows-linux-android v30.0.2
-[1m[92m  Downloaded[0m static_assertions v1.1.0
-[1m[92m  Downloaded[0m thiserror v2.0.21
-[1m[92m  Downloaded[0m arrayvec v0.7.9
-[1m[92m  Downloaded[0m slab v0.4.12
-[1m[92m  Downloaded[0m termcolor v1.4.1
-[1m[92m  Downloaded[0m thiserror-impl v2.0.21
-[1m[92m  Downloaded[0m libloading v0.8.9
-[1m[92m  Downloaded[0m once_cell v1.21.4
-[1m[92m  Downloaded[0m rustversion v1.0.23
-[1m[92m  Downloaded[0m raw-window-handle v0.6.2
-[1m[92m  Downloaded[0m quote v1.0.47
-[1m[92m  Downloaded[0m parking_lot_core v0.9.12
-[1m[92m  Downloaded[0m pin-project-lite v0.2.19
-[1m[92m  Downloaded[0m smallvec v1.16.6
-[1m[92m  Downloaded[0m parking_lot v0.12.5
-[1m[92m  Downloaded[0m serde_derive v1.0.229
-[1m[92m  Downloaded[0m num-traits v0.2.19
-[1m[92m  Downloaded[0m bumpalo v3.20.4
-[1m[92m  Downloaded[0m litrs v1.1.0
-[1m[92m  Downloaded[0m codespan-reporting v0.13.1
-[1m[92m  Downloaded[0m unicode-ident v1.0.27
-[1m[92m  Downloaded[0m foldhash v0.2.0
-[1m[92m  Downloaded[0m serde_core v1.0.229
-[1m[92m  Downloaded[0m log v0.4.35
+[1m[92m  Downloaded[0m bit-set v0.10.0
 [1m[92m  Downloaded[0m half v2.7.1
-[1m[92m  Downloaded[0m proc-macro2 v1.0.107
+[1m[92m  Downloaded[0m autocfg v1.5.1
+[1m[92m  Downloaded[0m bytemuck_derive v1.12.1
+[1m[92m  Downloaded[0m renderdoc-sys v1.1.0
+[1m[92m  Downloaded[0m foldhash v0.2.0
+[1m[92m  Downloaded[0m scopeguard v1.2.0
+[1m[92m  Downloaded[0m wgpu-core-deps-windows-linux-android v30.0.2
+[1m[92m  Downloaded[0m bytemuck v1.25.2
+[1m[92m  Downloaded[0m codespan-reporting v0.13.1
+[1m[92m  Downloaded[0m wasm-bindgen-futures v0.4.80
+[1m[92m  Downloaded[0m libloading v0.8.9
+[1m[92m  Downloaded[0m static_assertions v1.1.0
+[1m[92m  Downloaded[0m termcolor v1.4.1
+[1m[92m  Downloaded[0m naga-types v30.0.2
+[1m[92m  Downloaded[0m profiling v1.0.18
+[1m[92m  Downloaded[0m rustc-hash v1.1.0
+[1m[92m  Downloaded[0m rustversion v1.0.23
+[1m[92m  Downloaded[0m wasm-bindgen-macro v0.2.130
+[1m[92m  Downloaded[0m wasm-bindgen-shared v0.2.130
+[1m[92m  Downloaded[0m wgpu-naga-bridge v30.0.2
+[1m[92m  Downloaded[0m bitflags v2.13.2
+[1m[92m  Downloaded[0m litrs v1.1.0
+[1m[92m  Downloaded[0m once_cell v1.21.4
+[1m[92m  Downloaded[0m raw-window-handle v0.6.2
+[1m[92m  Downloaded[0m slab v0.4.12
+[1m[92m  Downloaded[0m smallvec v1.16.6
+[1m[92m  Downloaded[0m thiserror v2.0.21
+[1m[92m  Downloaded[0m parking_lot v0.12.5
+[1m[92m  Downloaded[0m parking_lot_core v0.9.12
+[1m[92m  Downloaded[0m quote v1.0.47
+[1m[92m  Downloaded[0m thiserror-impl v2.0.21
+[1m[92m  Downloaded[0m bumpalo v3.20.4
+[1m[92m  Downloaded[0m pin-project-lite v0.2.19
+[1m[92m  Downloaded[0m serde_derive v1.0.229
+[1m[92m  Downloaded[0m unicode-ident v1.0.27
+[1m[92m  Downloaded[0m serde_core v1.0.229
+[1m[92m  Downloaded[0m num-traits v0.2.19
 [1m[92m  Downloaded[0m wasm-bindgen v0.2.130
-[1m[92m  Downloaded[0m serde v1.0.229
 [1m[92m  Downloaded[0m indexmap v2.14.2
-[1m[92m  Downloaded[0m wasm-bindgen-macro-support v0.2.130
+[1m[92m  Downloaded[0m proc-macro2 v1.0.107
+[1m[92m  Downloaded[0m serde v1.0.229
 [1m[92m  Downloaded[0m js-sys v0.3.107
-[1m[92m  Downloaded[0m wgpu-types v30.0.2
+[1m[92m  Downloaded[0m futures-util v0.3.34
 [1m[92m  Downloaded[0m zerocopy-derive v0.8.66
 [1m[92m  Downloaded[0m hashbrown v0.17.2
 [1m[92m  Downloaded[0m libm v0.2.16
-[1m[92m  Downloaded[0m futures-util v0.3.34
+[1m[92m  Downloaded[0m wasm-bindgen-macro-support v0.2.130
+[1m[92m  Downloaded[0m wgpu-types v30.0.2
 [1m[92m  Downloaded[0m unicode-width v0.2.3
 [1m[92m  Downloaded[0m wgpu v30.0.2
-[1m[92m  Downloaded[0m syn v3.0.10
 [1m[92m  Downloaded[0m syn v2.0.119
+[1m[92m  Downloaded[0m syn v3.0.10
 [1m[92m  Downloaded[0m zerocopy v0.8.66
 [1m[92m  Downloaded[0m wgpu-core v30.0.2
-[1m[92m  Downloaded[0m wgpu-hal v30.0.2
 [1m[92m  Downloaded[0m console_error_panic_hook v0.1.6
+[1m[92m  Downloaded[0m wgpu-hal v30.0.2
 [1m[92m  Downloaded[0m web-sys v0.3.107
-[1m[92m  Downloaded[0m naga v30.0.2
 [1m[92m  Downloaded[0m libc v0.2.191
-[1m[92m   Compiling[0m unicode-ident v1.0.27
+[1m[92m  Downloaded[0m naga v30.0.2
 [1m[92m   Compiling[0m proc-macro2 v1.0.107
+[1m[92m   Compiling[0m unicode-ident v1.0.27
 [1m[92m   Compiling[0m quote v1.0.47
 [1m[92m   Compiling[0m wasm-bindgen-shared v0.2.130
 [1m[92m   Compiling[0m rustversion v1.0.23
 [1m[92m   Compiling[0m bumpalo v3.20.4
 [1m[92m    Checking[0m cfg-if v1.0.5
-[1m[92m    Checking[0m slab v0.4.12
-[1m[92m    Checking[0m pin-project-lite v0.2.19
 [1m[92m    Checking[0m futures-core v0.3.34
 [1m[92m    Checking[0m futures-task v0.3.34
+[1m[92m    Checking[0m pin-project-lite v0.2.19
+[1m[92m    Checking[0m slab v0.4.12
+[1m[92m    Checking[0m foldhash v0.2.0
 [1m[92m   Compiling[0m thiserror v2.0.21
 [1m[92m    Checking[0m futures-util v0.3.34
-[1m[92m    Checking[0m foldhash v0.2.0
-[1m[92m   Compiling[0m wasm-bindgen v0.2.130
 [1m[92m    Checking[0m hashbrown v0.17.2
+[1m[92m   Compiling[0m wasm-bindgen v0.2.130
 [1m[92m   Compiling[0m syn v3.0.10
 [1m[92m    Checking[0m equivalent v1.0.3
 [1m[92m   Compiling[0m cfg_aliases v0.2.2
+[1m[92m    Checking[0m indexmap v2.14.2
 [1m[92m    Checking[0m rustc-hash v1.1.0
 [1m[92m   Compiling[0m wgpu v30.0.2
-[1m[92m    Checking[0m indexmap v2.14.2
 [1m[92m    Checking[0m log v0.4.35
 [1m[92m    Checking[0m bitflags v2.13.2
-[1m[92m    Checking[0m raw-window-handle v0.6.2
-[1m[92m   Compiling[0m litrs v1.1.0
 [1m[92m    Checking[0m static_assertions v1.1.0
+[1m[92m   Compiling[0m litrs v1.1.0
+[1m[92m    Checking[0m raw-window-handle v0.6.2
 [1m[92m    Checking[0m cfg-if v0.1.10
 [1m[92m    Checking[0m profiling v1.0.18
 [1m[92m    Checking[0m arrayvec v0.7.9
@@ -470,8 +446,6 @@ test result: FAILED. 302 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out
 [1m[92m    Checking[0m wasm-bindgen-futures v0.4.80
 [1m[92m    Checking[0m wgpu-types v30.0.2
 [1m[92m    Checking[0m postal2-runtime v0.0.0 (/home/runner/work/Postal2WASM/Postal2WASM/runtime)
-src/input/inject.rs:196:9: [1m[33mwarning[0m: variable does not need to be mutable
-src/input/inject.rs:199:9: [1m[33mwarning[0m: variable does not need to be mutable
 src/renderer/gpu.rs:806:13: [1m[33mwarning[0m: variable does not need to be mutable
-[1m[33mwarning[0m: `postal2-runtime` (lib) generated 3 warnings (run `cargo fix --lib -p postal2-runtime` to apply 3 suggestions)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 27.46s
+[1m[33mwarning[0m: `postal2-runtime` (lib) generated 1 warning (run `cargo fix --lib -p postal2-runtime` to apply 1 suggestion)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 28.50s
