@@ -4,7 +4,7 @@ on:
   push:
     branches: [ arena/13bc0159-postal2wasm ]
 permissions:
-  contents: read
+  contents: write
 jobs:
   diag:
     runs-on: ubuntu-latest
@@ -20,23 +20,31 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: host tests
         run: |
+          set +e
           cd runtime
-          P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests > /tmp/test.log 2>&1 || true
+          P2SCRIPT_DIR=$GITHUB_WORKSPACE/p2script cargo test --lib --tests > /tmp/test.log 2>&1
       - name: wasm32 build
         run: |
+          set +e
           cd runtime
-          cargo check --target wasm32-unknown-unknown > /tmp/wasm.log 2>&1 || true
-      - name: collect log
-        if: always()
+          cargo check --target wasm32-unknown-unknown > /tmp/wasm.log 2>&1
+      - name: publish log to branch
+        # `set +e`: grep sem match retorna 1 e, sob `bash -e`, abortava a step.
         run: |
-          mkdir -p /tmp/diag
-          { echo "=== HOST TESTS ==="; grep -E "^(test result|error(\[|:)|failures:)|^---- " /tmp/test.log;
+          set +e
+          { echo "=== HOST TESTS ===";
+            grep -E "^(test result|error(\[|:)|failures:)|^---- " /tmp/test.log;
             grep -A6 "^---- " /tmp/test.log | head -120;
-            echo "=== WASM32 (errors + warnings) ==="; grep -E "^(warning|error)" /tmp/wasm.log | sort | uniq -c | head -40; } > /tmp/diag/ci-diag.log
-          cp /tmp/test.log /tmp/wasm.log /tmp/diag/ 2>/dev/null || true
-          cat /tmp/diag/ci-diag.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: diag-log
-          path: /tmp/diag/
+            echo "=== WASM32 (warnings/errors) ===";
+            grep -E "^(warning|error)" /tmp/wasm.log | sed 's/ *-->.*//' | sort | uniq -c | head -40;
+          } > ./ci-diag.log
+          cat ./ci-diag.log
+          git config user.name "ci-diag"
+          git config user.email "ci-diag@example.com"
+          git add -f ci-diag.log
+          git commit -m "ci-diag: resultado completo"
+          for i in 1 2 3; do
+            git push origin HEAD:${GITHUB_REF_NAME} && break
+            git pull --rebase origin ${GITHUB_REF_NAME}
+          done
+          true
