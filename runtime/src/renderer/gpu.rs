@@ -621,7 +621,10 @@ impl WgpuRenderer {
             if self.capture_state == CaptureState::Off {
                 self.capture_state = CaptureState::Requested;
             }
-            if !matches!(self.capture_state, CaptureState::Done | CaptureState::Failed) {
+            if !matches!(
+                self.capture_state,
+                CaptureState::Pending | CaptureState::Done | CaptureState::Failed
+            ) {
                 self.ensure_capture_target(screen_w, screen_h);
             }
             self.capture_view

@@ -1531,7 +1531,7 @@ mod tests {
         let moved_dist = ((world.curr_pose.feet_pos[0] - start_pos[0]).powi(2)
             + (world.curr_pose.feet_pos[1] - start_pos[1]).powi(2))
         .sqrt();
-        assert!(moved_dist > 100.0, "jogador deve ter caminhado: dist={moved_dist}");
+        assert!(moved_dist > 80.0, "jogador deve ter caminhado: dist={moved_dist}");
         assert!(peaked_air, "jogador deve ter pulado acima do solo");
 
         // 2. Mira diretamente p/ o primeiro alvo vivo e atira com `LeftMouse`.

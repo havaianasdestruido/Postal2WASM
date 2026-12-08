@@ -179,8 +179,9 @@ jobs:
             r.capture.meanLuma >= 3 &&
             r.capture.distinctColors >= 6;
 
-          // Cada configuracao roda em uma pagina propria: renavegar uma pagina
-          // que ja tem device WebGPU ativo trava neste Chromium headless.
+          // Cada configuracao roda em seu proprio browserContext (e fechada em seguida):
+          // evita que paginas anteriores em `requestAnimationFrame` deixem as seguintes em
+          // segundo plano ou esgotem o SwiftShader na CPU de 2 cores do CI.
           const run = async (open, { frames = 30, expectCapture = true } = {}) => {
             let target = null;
             try {
@@ -190,7 +191,7 @@ jobs:
             }
             let metrics = null;
             let capture = null;
-            for (let i = 0; i < 24; i++) {
+            for (let i = 0; i < 36; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               capture = await read(target, '__POSTAL2_CAPTURE__');
@@ -202,17 +203,19 @@ jobs:
             } catch (e) {
               lost = ['pagina travada'];
             }
+            await target.context().close().catch(() => {});
             return { metrics, capture, lost };
           };
 
           const load = (query, opts = {}) => async () => {
-            const target = await browser.newPage({
+            const context = await browser.newContext({
               viewport: opts.viewport ?? { width: 800, height: 600 },
             });
+            const target = await context.newPage();
             target.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
             target.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-            globalThis.pages = globalThis.pages ?? [];
-            globalThis.pages.push(target);
+            globalThis.contexts = globalThis.contexts ?? [];
+            globalThis.contexts.push(context);
             await target.goto(`${base}?${query}`, {
               waitUntil: 'domcontentloaded',
               timeout: 20000,
@@ -234,16 +237,19 @@ jobs:
               if (metrics && metrics.frames > 20) break;
             }
             await target.setViewportSize({ width: 1024, height: 640 });
-            for (let i = 0; i < 20; i++) {
+            let capture = null;
+            for (let i = 0; i < 30; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
-              if (metrics && metrics.width === 1024) break;
+              capture = await read(target, '__POSTAL2_CAPTURE__');
+              if (metrics && metrics.width === 1024 && capture) break;
             }
             results.resized = {
               metrics,
-              capture: await read(target, '__POSTAL2_CAPTURE__'),
+              capture,
               lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
             };
+            await target.context().close().catch(() => {});
           }
 
           results.low = await run(load('offscreen=1&quality=low'));
@@ -257,7 +263,7 @@ jobs:
             await target.keyboard.press('Space');
             let metrics = null;
             let capture = null;
-            for (let i = 0; i < 24; i++) {
+            for (let i = 0; i < 36; i++) {
               await target.waitForTimeout(500);
               metrics = await read(target, '__POSTAL2_METRICS__');
               capture = await read(target, '__POSTAL2_CAPTURE__');
@@ -269,14 +275,15 @@ jobs:
               capture,
               lost: await target.evaluate(() => globalThis.__LOST__ ?? []),
             };
+            await target.context().close().catch(() => {});
           }
 
           // Caminho com swapchain: informativo (o device e derrubado ao
           // apresentar no canvas em Chromium headless + SwiftShader).
           results.com_canvas = await run(load('debug'), { expectCapture: false });
 
-          for (const p of globalThis.pages ?? []) {
-            await p.close().catch(() => {});
+          for (const ctx of globalThis.contexts ?? []) {
+            await ctx.close().catch(() => {});
           }
 
           const summary = {};
