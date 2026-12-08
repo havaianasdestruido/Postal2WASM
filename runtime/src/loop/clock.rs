@@ -199,12 +199,19 @@ impl GameClock {
         self.pending_resume = false;
         // Na retomada, ignora o delta de parede (pode ser o intervalo todo da
         // aba oculta); o jogo continua de onde parou.
+        let dt_full = dt_wall.max(0.0);
         let dt = if resumed {
             0.0
         } else {
-            dt_wall.min(self.max_frame_dt)
+            dt_full.min(self.max_frame_dt)
         };
         self.last_frame_dt = dt;
+        // Tempo de parede que o limite de frame cortou (aba em segundo plano,
+        // breakpoint, GC longo) tambem e "perdido": o jogo nao o simula.
+        let clipped = (dt_full - dt).max(0.0);
+        if clipped > 0.0 {
+            self.dropped_seconds += clipped;
+        }
 
         let tick = self.tick_seconds();
         self.accumulator += dt;

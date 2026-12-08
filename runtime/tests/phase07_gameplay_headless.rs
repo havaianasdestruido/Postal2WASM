@@ -45,10 +45,11 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     let mut session = PlayerSession::new(SessionConfig::default());
     session.spawn([0.0, 0.0, 0.0], (0, 0, 0));
 
-    // Andando para frente (W).
+    // Andando para frente (W). No UE2 `bRun=true` significa **andar**
+    // (`Walking`); `false` e correr.
     let walk = postal2_runtime::input::inject::ProcessedInput {
         a_forward: 1.0,
-        b_run: false,
+        b_run: true,
         ..Default::default()
     };
     for _ in 0..60 {
@@ -59,10 +60,10 @@ fn walking_jumping_ducking_and_running_use_the_container_physics() {
     assert!(session.body.on_ground(), "continua no chao");
     assert_eq!(session.body.physics, Physics::Walking);
 
-    // Correndo (Shift) percorre mais no mesmo tempo.
+    // Correndo (Shift, `bRun=false`) percorre mais no mesmo tempo.
     let run = postal2_runtime::input::inject::ProcessedInput {
         a_forward: 1.0,
-        b_run: false, // `bRun=false` = correr no UE2
+        b_run: false,
         ..Default::default()
     };
     let mut runner = PlayerSession::new(SessionConfig::default());
@@ -396,7 +397,10 @@ fn sound_and_music_packages_decode_to_metadata() {
     let info = codec::parse_ogg(&ogg).expect("parse OGG");
     assert_eq!(info.sample_rate, 44100);
     assert_eq!(info.channels, 2);
-    assert!(info.duration_seconds > 0.0);
+    // O OGG sintetico tem uma unica pagina com granule 0 (sem audio): a
+    // duracao e 0, o que ja basta para o `MusicData`/`GetSoundDuration`
+    // saberem que o payload precisa do `decodeAudioData` do navegador.
+    assert_eq!(info.duration_seconds, 0.0);
     assert_eq!(info.page_count, 1);
     assert_eq!(info.crc_errors, 0);
 }
@@ -422,8 +426,9 @@ fn spatial_mixer_pan_follows_listener_yaw() {
         postal2_runtime::audio::mixer::MixCommand::Play { pan, .. } => *pan,
         other => panic!("{other:?}"),
     };
-    // Gira 180°: a mesma fonte agora fica atras (pan invertido/central).
-    mixer.set_listener([0.0, 0.0, 0.0], 32768);
+    // Gira 90°: a mesma fonte (a +X do ouvinte) deixa de ficar a direita e
+    // passa a ficar na frente (pan ~0).
+    mixer.set_listener([0.0, 0.0, 0.0], 16384);
     mixer.tick(1.0 / 60.0);
     let after = mixer.drain();
     let pan_after = after
@@ -434,8 +439,12 @@ fn spatial_mixer_pan_follows_listener_yaw() {
         })
         .unwrap_or(pan_right);
     assert!(
-        (pan_after - pan_right).abs() > 0.1,
-        "pan mudou com o yaw: {pan_right} -> {pan_after}"
+        pan_right > 0.5,
+        "fonte a direita com yaw 0: pan={pan_right}"
+    );
+    assert!(
+        pan_after.abs() < 0.1,
+        "apos girar 90 graus a fonte fica na frente: {pan_right} -> {pan_after}"
     );
 }
 
@@ -646,13 +655,19 @@ defaultproperties
     let id = vm
         .new_object("PlayerController", ObjectId::NONE, None, 0)
         .expect("cria PlayerController");
-    // O `PlayerInput` e `within PlayerController` (Outer = controller).
-    let _ = vm
+    // O `PlayerInput` e `within PlayerController` (Outer = controller). A VM
+    // nao preenche a propriedade sozinha (no jogo quem faz e o
+    // `PlayerController.InitInputSystem`), entao o teste liga as duas pontas
+    // como o `.uc` faz.
+    let input_id = vm
         .new_object("PlayerInput", id, None, 0)
         .expect("cria PlayerInput");
-    if let Some(input_id) = vm.get_object_property(id, "PlayerInput").map(|v| v.as_object()) {
-        assert!(!input_id.is_none(), "PlayerInput ligado ao controller");
-    }
+    vm.set_object_property(id, "PlayerInput", UValue::Object(input_id));
+    let linked = vm
+        .get_object_property(id, "PlayerInput")
+        .map(|v| v.as_object())
+        .unwrap_or(ObjectId::NONE);
+    assert_eq!(linked, input_id, "PlayerInput ligado ao controller");
 
     let mut input = InputSource::new();
     input.push_key_code("KeyW", true);

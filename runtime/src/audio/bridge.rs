@@ -661,12 +661,21 @@ pub fn decode_object_for_browser(
         return Err(AudioError::Package("asset vazio".to_string()));
     }
     let short = asset.rsplit('.').next().unwrap_or(asset);
+    // `TestAudio.Footstep` = objeto `Footstep` no pacote `TestAudio`: o `.uax`
+    // pode estar pelo nome do pacote (`Sounds/TestAudio.uax`) ou pelo nome do
+    // objeto (`Sounds/Footstep.uax`) — o fork usa as duas formas.
+    let package = asset.rsplit_once('.').map(|(pkg, _)| pkg).unwrap_or(asset);
+    let package_short = package.rsplit('/').next().unwrap_or(package);
     let candidates = [
         format!("Sounds/{short}.uax"),
+        format!("Sounds/{package_short}.uax"),
         format!("Sounds/{asset}.uax"),
+        format!("{package_short}.uax"),
         format!("{asset}.uax"),
         format!("Sounds/{short}"),
+        format!("Sounds/{package_short}"),
         format!("Sounds/{asset}"),
+        package_short.to_string(),
         asset.to_string(),
     ];
     let mut pkg_bytes: Option<Vec<u8>> = None;
