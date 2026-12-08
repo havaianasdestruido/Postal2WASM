@@ -942,16 +942,25 @@ mod tests {
     #[test]
     fn decode_sound_data_registers_metadata() {
         let mut bridge = AudioBridge::new();
+        // 1 s de PCM 16-bit mono. A heuristica do `Sound` sem campo de bits
+        // so decide 16 bits quando o payload e multiplo de `2*canais`, entao
+        // os 22050 bytes "crus" seriam lidos como 8-bit (1 s, mas metade do
+        // rate). Um payload de verdade vem em pares.
         let data = SoundData {
             format_tag: "PCM".to_string(),
             sample_rate: 22050,
             channels: 1,
-            payload: vec![0u8; 22050],
+            payload: vec![0u8; 22050 * 2],
         };
         bridge
             .decode_and_register("Test.Sound", &data)
             .expect("PCM decodifica");
-        let entry = bridge.bank.get("test.sound").unwrap();
+        // O banco normaliza `.`/`/` e caixa (`Test.Sound` -> `test/sound`).
+        let entry = bridge
+            .bank
+            .get("Test.Sound")
+            .or_else(|| bridge.bank.get("test.sound"))
+            .unwrap();
         assert_eq!(entry.sample_rate, 22050);
         assert!((entry.duration - 1.0).abs() < 0.1);
         assert!(!entry.needs_browser_decode);

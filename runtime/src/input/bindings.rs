@@ -437,9 +437,9 @@ impl MouseConfig {
     pub fn clamped(&self) -> Self {
         let mut out = *self;
         if !out.sensitivity.is_finite() || out.sensitivity <= 0.0 {
-            // Sensibilidade invalida/negativa cai no minimo utilizavel: zerar
-            // deixaria o mouse sem resposta e esconderia um INI errado.
-            out.sensitivity = 0.05;
+            // Valor invalido/negativo volta para o padrao (1.0); o clamp
+            // abaixo cuida do minimo utilizavel (0.05).
+            out.sensitivity = 1.0;
         }
         out.sensitivity = out.sensitivity.clamp(0.05, 20.0);
         if !out.smoothing_strength.is_finite() {
@@ -565,9 +565,10 @@ mod tests {
         assert_eq!(mouse.damping_mode, 2);
         assert!((mouse.smoothing_strength - 0.5).abs() < 1e-6);
         assert!((mouse.ads_scale - 0.4).abs() < 1e-6);
-        // Fora do intervalo: o `clamped` corrige.
+        // Valor invalido (negativo) volta ao padrao 1.0 — o clamp nao tenta
+        // "adivinhar" a intencao de um INI corrompido.
         mouse.apply_ini([("MouseSensitivity", "-3")]);
-        assert!((mouse.sensitivity - 0.05).abs() < 1e-6);
+        assert!((mouse.sensitivity - 1.0).abs() < 1e-6);
     }
 
     #[test]

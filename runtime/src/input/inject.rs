@@ -283,6 +283,9 @@ pub struct InputSource {
     pub desired_fov: f32,
     /// `bAlwaysMouseLook` do INI.
     pub always_mouse_look: bool,
+    /// Uma tecla de strafe foi pressionada **entre** ticks (o eixo `bStrafe`
+    /// acompanha o mouse mesmo antes do proximo `begin_tick`).
+    strafe_mouse: bool,
     /// `true` quando o menu/console esta aberto (entrada vai para a UI).
     ui_open: bool,
 }
@@ -304,6 +307,7 @@ impl Default for InputSource {
             },
             desired_fov: 90.0,
             always_mouse_look: true,
+            strafe_mouse: false,
             ui_open: false,
         }
     }
@@ -363,9 +367,14 @@ impl InputSource {
         self.look.add(dx, dy);
     }
 
-    /// Acumula a roda (`NextWeapon`/`PrevWeapon`).
+    /// Acumula a roda (`NextWeapon`/`PrevWeapon`), em notches.
     pub fn add_wheel(&mut self, delta: f32) {
         self.look.add_wheel(delta);
+    }
+
+    /// Roda pendente sem consumir (em notches), para HUD/testes.
+    pub fn pending_wheel(&self) -> f32 {
+        self.look.pending_wheel()
     }
 
     /// Abre/fecha a entrada de UI (menu/console): o jogador para de andar.
@@ -515,6 +524,7 @@ impl InputSource {
         self.state.a_base_x = clamp_axis(base_x);
         self.state.a_base_y = clamp_axis(base_y);
         self.state.b_strafe = strafing;
+        self.strafe_mouse = strafing;
         self.state.b_run = self.held_actions.contains(&GameAction::Walking)
             || !self.held_actions.contains(&GameAction::Run);
         self.state.b_duck = self.held_actions.contains(&GameAction::Duck)
@@ -534,7 +544,10 @@ impl InputSource {
     /// Devolve o resultado ja pronto para [`inject_into_vm`].
     pub fn process(&mut self, dt: f32) -> ProcessedInput {
         let look = self.look.take();
-        let strafe = self.state.b_strafe;
+        // `bStrafe` deste tick vem das teclas seguradas agora (o `begin_tick`
+        // recalcula `aBaseX` e o flag juntos). O `InputEvent::Mouse` tambem
+        // pode marcar strafe, por isso o OU.
+        let strafe = self.state.b_strafe || self.strafe_mouse;
         let mut out = process_player_input(
             &mut self.state,
             look,
@@ -775,9 +788,11 @@ mod tests {
         s.begin_tick();
         assert!(!s.held(&GameAction::Fire));
 
-        // Roda para baixo = proxima arma; para cima = anterior.
+        // Roda para baixo (`deltaY>0`) = proxima arma; para cima = anterior.
+        // `MouseLook::add_wheel` guarda o valor em notches, entao 1.0 = 1 passo.
         let mut s = src();
         s.add_wheel(1.0);
+        assert_eq!(s.pending_wheel(), 1.0, "roda acumulada");
         let execs = s.begin_tick();
         assert!(execs
             .iter()

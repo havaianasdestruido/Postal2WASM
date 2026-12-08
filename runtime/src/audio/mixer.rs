@@ -817,17 +817,27 @@ impl SoundBank {
     }
 
     pub fn insert(&mut self, entry: SoundEntry) {
-        self.entries
-            .insert(entry.path.to_ascii_lowercase(), entry);
+        let key = Self::key(&entry.path);
+        self.entries.insert(key, entry);
+    }
+
+    /// Chave canonica de um asset: o `.uc` fala `Footsteps.Walk1`, o VFS diz
+    /// `sounds/footstep.wav` e o UE2 troca `.` por `/`; tudo cai no mesmo
+    /// namespace (`footsteps/walk1`).
+    fn key(path: &str) -> String {
+        path.trim()
+            .replace('\\', "/")
+            .replace('.', "/")
+            .to_ascii_lowercase()
     }
 
     pub fn get(&self, path: &str) -> Option<&SoundEntry> {
-        self.entries.get(&path.to_ascii_lowercase())
+        self.entries.get(&Self::key(path))
     }
 
     /// Versao mutavel (o navegador corrige a duracao apos o `decodeAudioData`).
     pub fn get_mut(&mut self, path: &str) -> Option<&mut SoundEntry> {
-        self.entries.get_mut(&path.to_ascii_lowercase())
+        self.entries.get_mut(&Self::key(path))
     }
 
     /// Caminhos ainda pendentes de `decodeAudioData` (Vorbis).
