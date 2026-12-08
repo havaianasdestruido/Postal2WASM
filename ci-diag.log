@@ -1,27 +1,14 @@
 === HOST TESTS ===
-test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.42s
+test result: ok. 306 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.61s
 failures:
----- spatial_mixer_pan_follows_listener_yaw stdout ----
 ---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
----- thread_bridge_and_vfs_audio_assets stdout ----
 failures:
-test result: FAILED. 7 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
----- spatial_mixer_pan_follows_listener_yaw stdout ----
-
-thread 'spatial_mixer_pan_follows_listener_yaw' (3018) panicked at tests/phase07_gameplay_headless.rs:441:5:
-fonte a direita com yaw 0: pan=-0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
---
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ---- walking_jumping_ducking_and_running_use_the_container_physics stdout ----
 
-thread 'walking_jumping_ducking_and_running_use_the_container_physics' (3020) panicked at tests/phase07_gameplay_headless.rs:74:5:
+thread 'walking_jumping_ducking_and_running_use_the_container_physics' (2803) panicked at tests/phase07_gameplay_headless.rs:76:5:
 correr (111) > andar (111)
-
----- thread_bridge_and_vfs_audio_assets stdout ----
-
-thread 'thread_bridge_and_vfs_audio_assets' (3019) panicked at tests/phase07_gameplay_headless.rs:484:5:
-payload cru guardado para o navegador
-
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 === WASM32 ===
 src/renderer/gpu.rs:806:13: [1m[33mwarning[0m: variable does not need to be mutable
