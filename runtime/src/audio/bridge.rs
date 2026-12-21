@@ -137,16 +137,9 @@ impl PlaySoundRequest {
     /// `Actor` (`TransientSoundVolume=0.5`, `TransientSoundRadius=256`,
     /// `SoundPitch=64`, `Attenuate=true` para `PlaySound`).
     pub fn from_args(args: &[UValue], default_volume: f32, default_radius: f32) -> Self {
-        let asset = args
-            .first()
-            .and_then(Self::asset_path)
-            .unwrap_or_default();
+        let asset = args.first().and_then(Self::asset_path).unwrap_or_default();
         let is_none = asset.is_empty();
-        let slot = SoundSlot::from_u8(
-            args.get(1)
-                .map(UValue::as_byte)
-                .unwrap_or(0),
-        );
+        let slot = SoundSlot::from_u8(args.get(1).map(UValue::as_byte).unwrap_or(0));
         let volume = args
             .get(2)
             .filter(|v| !matches!(v, UValue::None))
@@ -269,7 +262,13 @@ impl AudioBridge {
     }
 
     /// Registra um `Sound` que precisa do `decodeAudioData` do navegador.
-    pub fn register_browser_decoded(&mut self, path: &str, sample_rate: u32, channels: u16, duration: f32) {
+    pub fn register_browser_decoded(
+        &mut self,
+        path: &str,
+        sample_rate: u32,
+        channels: u16,
+        duration: f32,
+    ) {
         self.bank.insert(SoundEntry {
             path: path.to_string(),
             sample_rate,
@@ -292,7 +291,9 @@ impl AudioBridge {
         // caminho normal e o `decode_object_for_browser` preencher antes.
         let occluded = self.failed.contains(&request.asset);
         let spatial = request.spatial(position, occluded);
-        let id = self.mixer.play(request.asset.clone(), request.slot.category(), spatial);
+        let id = self
+            .mixer
+            .play(request.asset.clone(), request.slot.category(), spatial);
         // Prioridade por slot (o roubo de voz usa esse campo).
         let priority = request.slot.priority();
         self.mixer.set_voice_priority(id, priority);
@@ -309,7 +310,8 @@ impl AudioBridge {
                 self.silent_plays += 1;
                 self.mixer.set_voice_duration(id, 0.25);
                 if self.debug_beeps {
-                    self.mixer.set_voice_asset(id, format!("beep:{}", request.asset));
+                    self.mixer
+                        .set_voice_asset(id, format!("beep:{}", request.asset));
                 }
             }
         }
@@ -321,7 +323,8 @@ impl AudioBridge {
         if song.trim().is_empty() {
             return 0;
         }
-        self.mixer.play_music(song.trim().to_string(), looping, fade_in);
+        self.mixer
+            .play_music(song.trim().to_string(), looping, fade_in);
         // O mixer toca **uma** musica por vez: um novo `PlayMusic` invalida os
         // handles anteriores (um `StopMusic` velho nao derruba a musica nova).
         self.music_handles.clear();
@@ -599,9 +602,7 @@ pub fn decode_object_from_vfs(
     let objects = pkg.list_objects();
     let mut chosen = None;
     for (idx, obj) in objects.iter().enumerate() {
-        if obj.name.eq_ignore_ascii_case(short)
-            || obj.name.eq_ignore_ascii_case(asset)
-        {
+        if obj.name.eq_ignore_ascii_case(short) || obj.name.eq_ignore_ascii_case(asset) {
             chosen = Some((idx, obj.class_name.clone()));
             break;
         }
@@ -615,7 +616,12 @@ pub fn decode_object_from_vfs(
     if class_name.eq_ignore_ascii_case("Music") {
         let music = crate::package::objects::MusicData::parse(export_bytes)?;
         let info = crate::audio::codec::inspect_music(&music)?;
-        bridge.register_browser_decoded(asset, info.sample_rate, info.channels, info.duration_seconds);
+        bridge.register_browser_decoded(
+            asset,
+            info.sample_rate,
+            info.channels,
+            info.duration_seconds,
+        );
         return Err(AudioError::Unsupported(format!(
             "musica vorbis {:.1}s (decodeAudioData)",
             info.duration_seconds
@@ -659,6 +665,26 @@ pub fn decode_object_for_browser(
     let asset = asset.trim();
     if asset.is_empty() {
         return Err(AudioError::Package("asset vazio".to_string()));
+    }
+    // Raw OGG files are mounted directly by the site asset manifest, in
+    // addition to Music exports stored inside UE2 packages.
+    for candidate in [
+        asset.to_string(),
+        format!("Music/{asset}"),
+        format!("Music/{asset}.ogg"),
+    ] {
+        if let Some(bytes) = vfs.read(&candidate) {
+            if let Ok(info) = crate::audio::codec::parse_ogg(bytes) {
+                bridge.store_raw_asset(asset, bytes.to_vec());
+                bridge.register_browser_decoded(
+                    asset,
+                    info.sample_rate,
+                    info.channels,
+                    info.duration_seconds,
+                );
+                return Ok(());
+            }
+        }
     }
     let short = asset.rsplit('.').next().unwrap_or(asset);
     // `TestAudio.Footstep` = objeto `Footstep` no pacote `TestAudio`: o `.uax`
@@ -843,12 +869,12 @@ mod tests {
                 class_name: "Sound".to_string(),
                 path: "Footsteps.Walk1".to_string(),
             },
-            UValue::Byte(5),       // SLOT_Talk
-            UValue::Float(0.8),    // Volume
-            UValue::Bool(false),   // bNoOverride
-            UValue::Float(900.0),  // Radius
-            UValue::Float(1.25),   // Pitch
-            UValue::Bool(true),    // Attenuate
+            UValue::Byte(5),      // SLOT_Talk
+            UValue::Float(0.8),   // Volume
+            UValue::Bool(false),  // bNoOverride
+            UValue::Float(900.0), // Radius
+            UValue::Float(1.25),  // Pitch
+            UValue::Bool(true),   // Attenuate
         ];
         let r = PlaySoundRequest::from_args(&args, 0.5, 256.0);
         assert_eq!(r.asset, "Footsteps.Walk1");
@@ -946,9 +972,7 @@ mod tests {
         bridge.mixer.drain();
         bridge.update_space("SewerTunnel", [1.0, 0.0, 0.0], 0);
         let cmds = bridge.mixer.drain();
-        assert!(!cmds
-            .iter()
-            .any(|c| matches!(c, MixCommand::Reverb { .. })));
+        assert!(!cmds.iter().any(|c| matches!(c, MixCommand::Reverb { .. })));
     }
 
     #[test]

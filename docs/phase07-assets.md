@@ -16,10 +16,18 @@ python scripts/build_site.py --assets-dir $env:P2_ASSET_DIR --require-game-asset
 
 The source tree must contain at least one `.unr`/`.fuk` map and one `.uax`,
 `.umx`, or `.ogg` audio package. The strict build verifier checks every
-manifest path, byte count, and SHA-256 digest. Assets remain outside Git by
-default; CI must provide the source directory through its protected build
-environment before it can produce a playable Phase 07 deployment.
+manifest path, byte count, and SHA-256 digest. The curated source files live
+in `game-assets/` and CI packages them directly; save files, user settings,
+movies, and dialog libraries are excluded.
 
-The repository currently has no such asset directory. The Rust gameplay
-tests use generated package fixtures and prove the parser/decoder contract,
-but do not prove compatibility with Postal 2's shipped packages.
+The selected source install is the machine's Steam `POSTAL2Complete`
+directory. The repository asset set is limited to the runtime script packages,
+Entry and Startup maps, the first Monday map, non-dialogue gameplay sound
+packages, and OGG music. The full install scan is about 4.6 GB; the selected
+set is about 145 MB so the Pages artifact remains below its documented cap.
+
+The integration test parses the installed map and audio packages, extracts
+the actual `WeaponSounds.pistol_fire` RIFF payload, compiles the full script
+fork, and boots Entry through the VM. The Monday map currently gets parsed by
+the package test; its full headless boot is not yet fast enough to use as the
+Phase 07 smoke map.

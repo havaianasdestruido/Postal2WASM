@@ -55,9 +55,7 @@ thread_local! {
 /// Ponto de entrada chamado por `postal2_start` (glue wasm-bindgen).
 pub fn start(debug: bool, assets: Vec<(String, Vec<u8>)>) {
     if STARTED.with(|started| started.replace(true)) {
-        web_sys::console::log_1(
-            &"[Postal2WASM] postal2_start ja foi chamado; ignorando.".into(),
-        );
+        web_sys::console::log_1(&"[Postal2WASM] postal2_start ja foi chamado; ignorando.".into());
         return;
     }
 
@@ -70,9 +68,7 @@ pub fn start(debug: bool, assets: Vec<(String, Vec<u8>)>) {
         return;
     };
     let Some(canvas_element) = document.get_element_by_id("canvas") else {
-        web_sys::console::log_1(
-            &"[Postal2WASM] elemento #canvas nao encontrado.".into(),
-        );
+        web_sys::console::log_1(&"[Postal2WASM] elemento #canvas nao encontrado.".into());
         return;
     };
     let Ok(canvas) = canvas_element.dyn_into::<HtmlCanvasElement>() else {
@@ -83,7 +79,13 @@ pub fn start(debug: bool, assets: Vec<(String, Vec<u8>)>) {
     wasm_bindgen_futures::spawn_local(boot(window, document, canvas, debug, assets));
 }
 
-async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, debug: bool, assets: Vec<(String, Vec<u8>)>) {
+async fn boot(
+    window: Window,
+    document: Document,
+    canvas: HtmlCanvasElement,
+    debug: bool,
+    assets: Vec<(String, Vec<u8>)>,
+) {
     // Tamanho inicial do buffer ANTES de qualquer getContext(...).
     let (bw, bh) = sizing::compute_backing_size(
         canvas.client_width(),
@@ -95,10 +97,7 @@ async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, deb
 
     // Opcoes vem da query string (`?quality=low&fov=100&debug`); a
     // persistencia em INI/localStorage entra na Phase 09.
-    let search = window
-        .location()
-        .search()
-        .unwrap_or_default();
+    let search = window.location().search().unwrap_or_default();
     let opts = RenderOptions::from_query(&search);
     if debug {
         web_sys::console::log_1(
@@ -358,10 +357,8 @@ impl State {
             return;
         }
         let navigator = self.window.navigator();
-        let Ok(keyboard) = js_sys::Reflect::get(
-            navigator.as_ref(),
-            &JsValue::from_str("keyboard"),
-        ) else {
+        let Ok(keyboard) = js_sys::Reflect::get(navigator.as_ref(), &JsValue::from_str("keyboard"))
+        else {
             return;
         };
         if keyboard.is_undefined() || keyboard.is_null() {
@@ -411,7 +408,15 @@ impl State {
     /// Teclas reservadas do navegador (`Tab`/`F5`/`Ctrl+W`/...) nao sao
     /// bloqueaveis: o `decide_key_capture` documenta o comportamento e so
     /// chamamos `preventDefault` quando o Pointer Lock esta ativo.
-    fn on_key(&mut self, code: &str, pressed: bool, repeat: bool, ctrl: bool, alt: bool, meta: bool) {
+    fn on_key(
+        &mut self,
+        code: &str,
+        pressed: bool,
+        repeat: bool,
+        ctrl: bool,
+        alt: bool,
+        meta: bool,
+    ) {
         let pointer_locked = self.document.pointer_lock_element().is_some();
         let capture = decide_key_capture(code, ctrl, alt, meta, pointer_locked, false);
         if capture.send_to_game {
@@ -449,7 +454,8 @@ impl State {
             return;
         }
         if let Some(button) = MouseButton::from_dom(button) {
-            self.input_source.push(InputEvent::Mouse { button, pressed });
+            self.input_source
+                .push(InputEvent::Mouse { button, pressed });
         }
     }
 
@@ -511,21 +517,12 @@ impl State {
             return;
         }
         let has_args = matches!(name.as_str(), "Jump" | "Fire" | "AltFire");
-        let args: &[UValue] = if has_args {
-            &[UValue::Float(0.0)]
-        } else {
-            &[]
-        };
-        if let Err(e) = vm.call_function_with_vfs(
-            &mut self.vfs,
-            self.session.controller,
-            &name,
-            args,
-        ) {
+        let args: &[UValue] = if has_args { &[UValue::Float(0.0)] } else { &[] };
+        if let Err(e) =
+            vm.call_function_with_vfs(&mut self.vfs, self.session.controller, &name, args)
+        {
             if self.debug {
-                web_sys::console::log_1(
-                    &format!("[Postal2WASM] exec '{name}' falhou: {e}").into(),
-                );
+                web_sys::console::log_1(&format!("[Postal2WASM] exec '{name}' falhou: {e}").into());
             }
         }
     }
@@ -625,14 +622,9 @@ impl State {
         );
         y += 20.0;
         for line in self.session.hud_lines() {
-            self.scene.canvas.draw_text(
-                12.0,
-                y,
-                &line,
-                1.0,
-                [0.9, 0.9, 1.0, 1.0],
-                TextAlign::Left,
-            );
+            self.scene
+                .canvas
+                .draw_text(12.0, y, &line, 1.0, [0.9, 0.9, 1.0, 1.0], TextAlign::Left);
             y += 20.0;
         }
         self.scene.canvas.draw_text(
@@ -669,7 +661,10 @@ impl State {
             let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(key), value);
         };
         set("tickHz", &JsValue::from_f64(self.clock.tick_hz() as f64));
-        set("totalSteps", &JsValue::from_f64(self.clock.total_steps() as f64));
+        set(
+            "totalSteps",
+            &JsValue::from_f64(self.clock.total_steps() as f64),
+        );
         set("alpha", &JsValue::from_f64(alpha as f64));
         set(
             "droppedSeconds",
@@ -681,7 +676,10 @@ impl State {
             "weapon",
             &JsValue::from_str(&self.session.weapon.class_name),
         );
-        set("ammo", &JsValue::from_f64(self.session.weapon.mag_ammo as f64));
+        set(
+            "ammo",
+            &JsValue::from_f64(self.session.weapon.mag_ammo as f64),
+        );
         set(
             "camera",
             &js_sys::Array::of3(
@@ -690,10 +688,7 @@ impl State {
                 &JsValue::from_f64(self.session.camera.position[2] as f64),
             ),
         );
-        set(
-            "audioRunning",
-            &JsValue::from_bool(self.audio.is_running()),
-        );
+        set("audioRunning", &JsValue::from_bool(self.audio.is_running()));
         set(
             "keys",
             &JsValue::from_f64(self.input_source.held_key_count() as f64),
@@ -800,9 +795,7 @@ impl State {
                 let _ = inject_into_vm(vm, self.session.controller, &self.input_source, processed);
                 if let Err(e) = vm.tick(&mut self.vfs, dt) {
                     if self.debug {
-                        web_sys::console::log_1(
-                            &format!("[Postal2WASM] tick da VM: {e}").into(),
-                        );
+                        web_sys::console::log_1(&format!("[Postal2WASM] tick da VM: {e}").into());
                     }
                 }
             }
@@ -852,7 +845,9 @@ impl State {
         let mut rng_state = self.rng;
         {
             let mut rng = || {
-                rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                rng_state = rng_state
+                    .wrapping_mul(1_664_525)
+                    .wrapping_add(1_013_904_223);
                 (rng_state >> 8) as f32 / 16_777_216.0
             };
             self.scene.update_particles(dt, &mut rng, right, up);
@@ -957,10 +952,7 @@ impl State {
         );
         set("shots", &JsValue::from_f64(self.session.shots_fired as f64));
         set("audio", &JsValue::from_bool(self.audio.is_running()));
-        set(
-            "keyboardLock",
-            &JsValue::from_bool(self.keyboard_locked),
-        );
+        set("keyboardLock", &JsValue::from_bool(self.keyboard_locked));
         let _ = js_sys::Reflect::set(
             &js_sys::global(),
             &JsValue::from_str("__POSTAL2_METRICS__"),
@@ -1005,12 +997,10 @@ fn on_event(
 
 /// Assets de audio do boot (sons da arma/zona que o script vai pedir logo).
 const BOOT_AUDIO_ASSETS: &[&str] = &[
-    "Weapons.PistolFire",
-    "Weapons.PistolReload",
-    "Weapons.M16Fire",
-    "Weapons.KatanaSwing",
-    "Weapons.BulletHitWall",
-    "Weapons.BulletHitFlesh",
+    "WeaponSounds.pistol_fire",
+    "WeaponSounds.bullet_hitwall",
+    "WeaponSounds.bullet_hitflesh1",
+    "WeaponSounds.sniper_fire",
 ];
 
 /// Decodifica o audio inicial e so entao agenda o primeiro frame.
@@ -1028,10 +1018,7 @@ async fn prime_audio(state: &StateRc, frame_cb: &FrameCbRc) {
         let mut list = st.audio.collect_requests(BOOT_AUDIO_ASSETS);
         let weapon = st.session.weapon.clone();
         let vfs = std::mem::take(&mut st.vfs);
-        for asset in [
-            weapon.fire_sound.as_str(),
-            weapon.reload_sound.as_str(),
-        ] {
+        for asset in [weapon.fire_sound.as_str(), weapon.reload_sound.as_str()] {
             if !asset.trim().is_empty() && !list.iter().any(|a| a == asset) {
                 list.push(asset.to_string());
             }
@@ -1087,12 +1074,10 @@ fn boot_game_vm(state: &StateRc) {
         _ => 0,
     };
     if debug {
-        web_sys::console::log_1(
-            &format!("[Postal2WASM] VM: {compiled} classe(s) do site").into(),
-        );
+        web_sys::console::log_1(&format!("[Postal2WASM] VM: {compiled} classe(s) do site").into());
     }
-    // 2. Mapa (`?map=Monday.fuk`, default `Monday.fuk`) quando existir.
-    let map = map_from_query(&st.window).unwrap_or_else(|| "Monday.fuk".to_string());
+    // 2. O mapa local de entrada do jogo (`?map=` pode escolher outro).
+    let map = map_from_query(&st.window).unwrap_or_else(|| "Entry.fuk".to_string());
     let candidates = [
         map.clone(),
         format!("Maps/{map}"),
@@ -1203,11 +1188,7 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
             // `preventDefault` so quando o jogo vai consumir a tecla (Tab,
             // ScrollLock, setas...); as reservadas do navegador ficam como
             // estao (nao sao bloqueaveis — ver `input::browser` docs).
-            let pointer_locked = s
-                .borrow()
-                .document
-                .pointer_lock_element()
-                .is_some();
+            let pointer_locked = s.borrow().document.pointer_lock_element().is_some();
             let capture = decide_key_capture(&code, ctrl, alt, meta, pointer_locked, false);
             if capture.prevent_default {
                 event.prevent_default();
@@ -1230,7 +1211,8 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
         let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
             if let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() {
                 let code = key.code();
-                s.borrow_mut().on_key(&code, false, false, false, false, false);
+                s.borrow_mut()
+                    .on_key(&code, false, false, false, false, false);
             }
         });
         on_event(
@@ -1300,9 +1282,7 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
     {
         let s = state.clone();
         let cb = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
-            s.borrow_mut()
-                .input_source
-                .push(InputEvent::FocusLost);
+            s.borrow_mut().input_source.push(InputEvent::FocusLost);
         });
         on_event(
             window.unchecked_ref::<EventTarget>(),
@@ -1482,14 +1462,13 @@ fn start_frame_loop(state: &StateRc, frame_cb: &FrameCbRc) {
         if !keep_going {
             return;
         }
+        service_pending_audio(&s);
         let scheduled = {
             let cb = cb_holder.borrow();
             match cb.as_ref() {
-                Some(callback) => {
-                    window_in_loop
-                        .request_animation_frame(callback.as_ref().unchecked_ref())
-                        .ok()
-                }
+                Some(callback) => window_in_loop
+                    .request_animation_frame(callback.as_ref().unchecked_ref())
+                    .ok(),
                 None => None,
             }
         };
@@ -1502,6 +1481,43 @@ fn start_frame_loop(state: &StateRc, frame_cb: &FrameCbRc) {
 
     *frame_cb.borrow_mut() = Some(closure);
     schedule_frame(&window, state, frame_cb);
+}
+
+/// Sons requis depois do boot VM/mapa (por exemplo `PlaySound` de um ator)
+/// entram no mesmo decoder do navegador sem segurar o `State` durante await.
+fn service_pending_audio(state: &StateRc) {
+    let requests = {
+        let Ok(mut st) = state.try_borrow_mut() else {
+            return;
+        };
+        let wanted = st.audio.collect_requests(&[]);
+        if wanted.is_empty() {
+            return;
+        }
+        let vfs = std::mem::take(&mut st.vfs);
+        for asset in wanted {
+            st.audio.load_asset(&vfs, &asset);
+        }
+        st.vfs = vfs;
+        st.audio.publish();
+        st.audio.begin_decodes()
+    };
+    if requests.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let mut decoded = Vec::with_capacity(requests.len());
+        for (path, promise) in requests {
+            decoded.push((path, wasm_bindgen_futures::JsFuture::from(promise).await));
+        }
+        if let Ok(mut st) = state.try_borrow_mut() {
+            for (path, result) in decoded {
+                st.audio.finish_decode(&path, result);
+            }
+            st.audio.publish();
+        }
+    });
 }
 
 /// Taxa de tick fixa vinda da query string (`?tick=30`/`?tick=60`).

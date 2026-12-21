@@ -16,7 +16,9 @@
 //! atores do mundo de demonstracao (esferas/caixas), reproduzindo o
 //! `Trace()` do `Actor` usado pelo `Ammunition`.
 
-use crate::renderer::math::{vec3, vec3_add, vec3_cross, vec3_dot, vec3_normalize, vec3_scale, Vec3};
+use crate::renderer::math::{
+    vec3, vec3_add, vec3_cross, vec3_dot, vec3_normalize, vec3_scale, Vec3,
+};
 use crate::renderer::scene::Aabb;
 
 /// Tipo de tiro (`Ammunition.FireType`/`bInstantHit`).
@@ -112,8 +114,9 @@ impl WeaponState {
             spread_deg: 0.4,
             damage: 14.0,
             max_range: 12_000.0,
-            fire_sound: "Weapons.PistolFire".to_string(),
-            reload_sound: "Weapons.PistolReload".to_string(),
+            fire_sound: "WeaponSounds.pistol_fire".to_string(),
+            // A PistolWeapon real nao declara som separado de recarga.
+            reload_sound: String::new(),
             ..Self::new("Pistol", FireMode::InstantHit)
         }
     }
@@ -494,7 +497,11 @@ pub fn trace_shot(
                 damage: dmg,
                 damageable: target.damageable,
             };
-            if best.as_ref().map(|b| hit.distance < b.distance).unwrap_or(true) {
+            if best
+                .as_ref()
+                .map(|b| hit.distance < b.distance)
+                .unwrap_or(true)
+            {
                 best = Some(hit);
             }
         }
@@ -731,23 +738,13 @@ mod tests {
         assert!(picked.is_some());
         assert_eq!(picked.unwrap().center[0], 800.0, "escolhe o mais alinhado");
         // Fora do cone: nada.
-        assert!(pick_assist_target(
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            &targets,
-            5.0,
-            2000.0
-        )
-        .is_none());
+        assert!(
+            pick_assist_target([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], &targets, 5.0, 2000.0).is_none()
+        );
         // Fora do alcance: nada.
-        assert!(pick_assist_target(
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            &targets,
-            12.0,
-            10.0
-        )
-        .is_none());
+        assert!(
+            pick_assist_target([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], &targets, 12.0, 10.0).is_none()
+        );
     }
 
     #[test]
@@ -799,14 +796,21 @@ mod tests {
                 distance: 0.0,
             },
         ];
-        let hit = trace_shot([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], &targets, 10_000.0, 20.0)
-            .expect("acerta");
+        let hit =
+            trace_shot([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], &targets, 10_000.0, 20.0).expect("acerta");
         assert_eq!(hit.target, "Near");
         assert_eq!(hit.damage, 0.0, "objeto solido nao leva dano");
         // Alcance curto: nenhum alvo.
         assert!(trace_shot([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], &targets, 50.0, 20.0).is_none());
         // Alvo danificavel leva dano.
-        let h2 = trace_shot([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], &targets[..1], 1000.0, 20.0).unwrap();
+        let h2 = trace_shot(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            &targets[..1],
+            1000.0,
+            20.0,
+        )
+        .unwrap();
         assert_eq!(h2.damage, 20.0);
         assert_eq!(ImpactKind::from_hit(&Some(h2)), ImpactKind::Blood);
         assert_eq!(ImpactKind::from_hit(&None), ImpactKind::None);

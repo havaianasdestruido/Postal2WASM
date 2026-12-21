@@ -23,10 +23,10 @@
 //! (posicao/rotador do tick atual e do anterior) para o render interpolar
 //! sem "dessincronia".
 use crate::audio::bridge::{AudioBridge, PlaySoundRequest, SoundSlot};
-use crate::player::movement::{step_player, MovementConfig, MoveInputs, PlayerBody, WorldCollider};
+use crate::player::movement::{step_player, MoveInputs, MovementConfig, PlayerBody, WorldCollider};
 use crate::player::shooting::{
-    look_direction, pick_assist_target, shot_direction, trace_shot, AimState, AimTarget, ImpactKind,
-    ShotHit, ShotTarget, WeaponState, WeaponView,
+    look_direction, pick_assist_target, shot_direction, trace_shot, AimState, AimTarget,
+    ImpactKind, ShotHit, ShotTarget, WeaponState, WeaponView,
 };
 use crate::renderer::math::{vec3, vec3_add, vec3_scale, vec3_sub, Vec3};
 use crate::renderer::scene::Aabb;
@@ -77,7 +77,11 @@ impl GameCamera {
     /// Eixos `(frente, direita, cima)` da camera.
     pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
         let (x, y, z) = rotator_axes(self.rotation.0, self.rotation.1, self.rotation.2);
-        (vec3(x.0, x.1, x.2), vec3(y.0, y.1, y.2), vec3(z.0, z.1, z.2))
+        (
+            vec3(x.0, x.1, x.2),
+            vec3(y.0, y.1, y.2),
+            vec3(z.0, z.1, z.2),
+        )
     }
 
     /// Direcao de olhar (frente).
@@ -216,10 +220,7 @@ impl PlayerSession {
     /// Spawn: posiciona o jogador no `PlayerStart` e orienta a camera.
     pub fn spawn(&mut self, position: Vec3, rotation: (i32, i32, i32)) {
         self.body = PlayerBody::new(position);
-        self.camera = GameCamera::from_f32(
-            self.body.eye_position(&self.config.movement),
-            rotation,
-        );
+        self.camera = GameCamera::from_f32(self.body.eye_position(&self.config.movement), rotation);
         self.prev_camera = self.camera;
         self.aim.direction = look_direction(rotation.0, rotation.1);
         self.aim.origin = self.camera.eye();
@@ -437,8 +438,8 @@ impl PlayerSession {
             .rotation
             .1
             .wrapping_add(yaw_steps.clamp(-1.0e6, 1.0e6) as i32);
-        self.camera.rotation.0 = (self.camera.rotation.0 + pitch_steps.clamp(-1.0e6, 1.0e6) as i32)
-            .clamp(-16384, 16384);
+        self.camera.rotation.0 =
+            (self.camera.rotation.0 + pitch_steps.clamp(-1.0e6, 1.0e6) as i32).clamp(-16384, 16384);
         let eye = self.body.eye_position(&self.config.movement);
         self.camera.position = [
             eye[0].round() as i32,
@@ -528,9 +529,7 @@ impl PlayerSession {
                 .map(|v| v.as_float())
                 .unwrap_or(64.0)
                 .max(1.0);
-            let damageable = obj
-                .get_prop("bProjTarget")
-                .is_some_and(|v| v.as_bool());
+            let damageable = obj.get_prop("bProjTarget").is_some_and(|v| v.as_bool());
             let name = obj
                 .get_prop("Tag")
                 .map(|v| v.as_name())
@@ -902,17 +901,41 @@ mod tests {
         let world = SimpleWorld::room();
         let idle = crate::input::inject::ProcessedInput::default();
         let mut audio = AudioBridge::new();
-        s.tick(&idle, false, &world, Some(&mut audio), true, false, 1.0 / 60.0);
+        s.tick(
+            &idle,
+            false,
+            &world,
+            Some(&mut audio),
+            true,
+            false,
+            1.0 / 60.0,
+        );
         assert_eq!(audio.mixer.voices().len(), 1, "som de tiro");
         let asset = &audio.mixer.voices()[0].asset;
-        assert!(asset.contains("PistolFire"), "{asset}");
+        assert!(asset.contains("pistol_fire"), "{asset}");
         // Com alvo: som de impacto adicional.
         s.targets = vec![target_box("Wall", [300.0, 0.0, 100.0], 30.0, false)];
         aim_at(&mut s, [300.0, 0.0, 100.0]);
         for _ in 0..12 {
-            s.tick(&idle, false, &world, Some(&mut audio), false, false, 1.0 / 60.0);
+            s.tick(
+                &idle,
+                false,
+                &world,
+                Some(&mut audio),
+                false,
+                false,
+                1.0 / 60.0,
+            );
         }
-        s.tick(&idle, false, &world, Some(&mut audio), true, false, 1.0 / 60.0);
+        s.tick(
+            &idle,
+            false,
+            &world,
+            Some(&mut audio),
+            true,
+            false,
+            1.0 / 60.0,
+        );
         let impacts = audio
             .mixer
             .voices()
@@ -929,7 +952,15 @@ mod tests {
         let world = SimpleWorld::room();
         let idle = crate::input::inject::ProcessedInput::default();
         let mut audio = AudioBridge::new();
-        s.tick(&idle, false, &world, Some(&mut audio), true, false, 1.0 / 60.0);
+        s.tick(
+            &idle,
+            false,
+            &world,
+            Some(&mut audio),
+            true,
+            false,
+            1.0 / 60.0,
+        );
         assert!(audio.mixer.voices().is_empty());
     }
 
@@ -940,7 +971,15 @@ mod tests {
         let idle = crate::input::inject::ProcessedInput::default();
         let mut audio = AudioBridge::new();
         s.zone_name = "Cave".to_string();
-        s.tick(&idle, false, &world, Some(&mut audio), false, false, 1.0 / 60.0);
+        s.tick(
+            &idle,
+            false,
+            &world,
+            Some(&mut audio),
+            false,
+            false,
+            1.0 / 60.0,
+        );
         assert_ne!(audio.mixer.reverb, crate::audio::mixer::ReverbPreset::Off);
     }
 

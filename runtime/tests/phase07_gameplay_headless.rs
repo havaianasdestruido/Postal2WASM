@@ -17,10 +17,10 @@
 //! Os testes tambem sobem a VM da Fase 05 (engine completa do fork) e provam
 //! que a entrada e injetada no `PlayerController` de um mapa de verdade.
 
+use postal2_runtime::audio::bridge::AudioBridge;
 use postal2_runtime::audio::bridge::{
     decode_object_for_browser, emit_sound, install_shared, PlaySoundRequest, SoundSlot,
 };
-use postal2_runtime::audio::bridge::AudioBridge;
 use postal2_runtime::audio::codec::{self, AudioCodec};
 use postal2_runtime::audio::mixer::{AudioCategory, Mixer, ReverbPreset, SpatialMode};
 use postal2_runtime::game_loop::{GameClock, SUPPORTED_TICK_RATES};
@@ -28,11 +28,71 @@ use postal2_runtime::input::bindings::{GameAction, KeyBindings, MouseConfig};
 use postal2_runtime::input::inject::{inject_into_vm, InputSource, PlayerInputState};
 use postal2_runtime::input::keys::{key_code_to_input_key, InputKey};
 use postal2_runtime::player::movement::{MovementConfig, Physics, SimpleWorld};
-use postal2_runtime::player::session::{aim_at, target_box, weapon_for_class, PlayerSession, SessionConfig};
+use postal2_runtime::player::session::{
+    aim_at, target_box, weapon_for_class, PlayerSession, SessionConfig,
+};
 use postal2_runtime::player::shooting::ImpactKind;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+
+#[test]
+fn installed_postal2_phase07_map_and_audio_packages_parse() {
+    let Ok(root) = std::env::var("P2_ASSET_DIR") else {
+        return;
+    };
+    let root = std::path::Path::new(&root);
+    for relative in [
+        "Maps/Entry.fuk",
+        "Maps/suburbs-1.fuk",
+        "Sounds/WeaponSounds.uax",
+        "Sounds/AmbientSounds.uax",
+    ] {
+        let path = root.join(relative);
+        let bytes =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let package = postal2_runtime::package::UPackage::parse(bytes)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        if relative.ends_with("WeaponSounds.uax") {
+            assert!(package
+                .list_objects()
+                .iter()
+                .any(|o| o.name.eq_ignore_ascii_case("pistol_fire")));
+            let mut sound_vfs = postal2_runtime::vfs::Vfs::new();
+            sound_vfs.mount(
+                postal2_runtime::vfs::VfsLayer::SiteAssets,
+                relative,
+                std::fs::read(&path).unwrap(),
+            );
+            let mut bridge = AudioBridge::new();
+            decode_object_for_browser(&mut bridge, &sound_vfs, "WeaponSounds.pistol_fire")
+                .expect("decode real pistol fire asset from installed .uax");
+            assert!(bridge.decoded > 0 || !bridge.all_raw_assets().is_empty());
+        }
+    }
+
+    let Ok(fork) = std::env::var("P2SCRIPT_DIR") else {
+        return;
+    };
+    let mut vfs = postal2_runtime::vfs::Vfs::new();
+    let mut vm = postal2_runtime::vm::VirtualMachine::new();
+    let classes = vm
+        .load_uc_tree(std::path::Path::new(&fork), &mut vfs)
+        .expect("compile installed Postal 2 script fork");
+    assert!(classes >= 2300, "compiled {classes} UnrealScript classes");
+    let map_path = root.join("Maps/Entry.fuk");
+    let map_bytes = std::fs::read(&map_path).expect("read Entry map");
+    vfs.mount(
+        postal2_runtime::vfs::VfsLayer::SiteAssets,
+        "Maps/Entry.fuk",
+        map_bytes,
+    );
+    let boot = vm
+        .boot_map_headless(&mut vfs, "Entry.fuk", None)
+        .expect("boot the installed Entry map through the full Postal 2 VM");
+    assert_eq!(boot.map_url, "Entry.fuk");
+    assert!(!boot.player_controller.is_none());
+}
 
 // ---------------------------------------------------------------------------
 // 1. Andar, correr, agachar, pular e cair com o colisor da sala
@@ -174,10 +234,7 @@ fn mouse_and_keyboard_look_rotate_the_view_rotation() {
     for _ in 0..10 {
         session.tick(&turn_left, false, &world, None, false, false, 1.0 / 60.0);
     }
-    assert!(
-        session.camera.rotation.1 < yaw_after_right,
-        "volta o yaw"
-    );
+    assert!(session.camera.rotation.1 < yaw_after_right, "volta o yaw");
 
     // Pitch satura em 90° (16384 URU) e -90°.
     let look_up = postal2_runtime::input::inject::ProcessedInput {
@@ -211,7 +268,10 @@ fn mouse_and_keyboard_look_rotate_the_view_rotation() {
     };
     input.add_look(50.0, 0.0);
     let processed = input.process(1.0 / 60.0);
-    assert!(processed.a_turn.abs() > 1.0, "mouse move a mira: {processed:?}");
+    assert!(
+        processed.a_turn.abs() > 1.0,
+        "mouse move a mira: {processed:?}"
+    );
 
     let mut inverted = InputSource::new();
     inverted.mouse.invert_y = true;
@@ -241,15 +301,31 @@ fn shooting_hits_targets_and_feeds_the_audio_bridge() {
     let mut bridge = AudioBridge::new();
 
     // Primeiro tiro: acerta o alvo danificavel e toca som de tiro + impacto.
-    let report = session.tick(&idle, false, &world, Some(&mut bridge), true, false, 1.0 / 60.0);
+    let report = session.tick(
+        &idle,
+        false,
+        &world,
+        Some(&mut bridge),
+        true,
+        false,
+        1.0 / 60.0,
+    );
     assert_eq!(report.shots, 1);
     assert_eq!(report.hits.len(), 1, "acertou o alvo");
     assert_eq!(report.hits[0].target, "Flesh");
     assert!(report.hits[0].damage > 0.0, "dano aplicado");
-    assert_eq!(ImpactKind::from_hit(&Some(report.hits[0].clone())), ImpactKind::Blood);
-    let sounds: Vec<String> = bridge.mixer.voices().iter().map(|v| v.asset.clone()).collect();
+    assert_eq!(
+        ImpactKind::from_hit(&Some(report.hits[0].clone())),
+        ImpactKind::Blood
+    );
+    let sounds: Vec<String> = bridge
+        .mixer
+        .voices()
+        .iter()
+        .map(|v| v.asset.clone())
+        .collect();
     assert!(
-        sounds.iter().any(|s| s.contains("PistolFire")),
+        sounds.iter().any(|s| s.contains("pistol_fire")),
         "som do tiro: {sounds:?}"
     );
     assert!(
@@ -396,7 +472,8 @@ fn sound_and_music_packages_decode_to_metadata() {
     sound_bytes.extend_from_slice(&1u16.to_le_bytes());
     sound_bytes.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
     sound_bytes.extend_from_slice(&pcm);
-    let sound = postal2_runtime::package::objects::SoundData::parse(&sound_bytes).expect("parse Sound");
+    let sound =
+        postal2_runtime::package::objects::SoundData::parse(&sound_bytes).expect("parse Sound");
     assert_eq!(sound.sample_rate, 22050);
     assert_eq!(sound.channels, 1);
     assert_eq!(AudioCodec::from_tag(&sound.format_tag), AudioCodec::Pcm);
@@ -550,7 +627,10 @@ fn fixed_tick_clock_is_deterministic_and_interpolates() {
     assert!(paused.is_paused());
     paused.resume();
     let resumed = paused.advance(0.5);
-    assert_eq!(resumed.steps, 0, "primeiro frame depois de retomar nao simula");
+    assert_eq!(
+        resumed.steps, 0,
+        "primeiro frame depois de retomar nao simula"
+    );
     assert!(resumed.resumed);
 
     // 30 e 60 Hz sao as unicas taxas suportadas.

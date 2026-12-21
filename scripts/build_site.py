@@ -60,6 +60,12 @@ def main() -> int:
     )
     parser.add_argument("--scripts-dir", default=None, help="Pasta com artefatos de scripts")
     parser.add_argument("--assets-dir", default=os.environ.get("P2_ASSET_DIR"), help="Raiz dos pacotes UE2 de Postal 2 (ou P2_ASSET_DIR)")
+    parser.add_argument("--asset-roots", default="System,Maps,Sounds,Music", help="Top-level asset folders under --assets-dir (comma-separated)")
+    parser.add_argument(
+        "--asset-paths",
+        default="System/*.u;Maps/Entry.fuk;Maps/Startup.fuk;Maps/suburbs-1.fuk;Sounds/*Sounds.uax;Sounds/LevelSounds*.uax;Sounds/WeaponSounds.uax;Sounds/AmbientSounds.uax;Sounds/AnimalSounds.uax;Music/*.ogg",
+        help="Semicolon-separated package glob allowlist relative to --assets-dir",
+    )
     parser.add_argument("--require-game-assets", action="store_true", help="Falha se mapas ou audio UE2 nao forem fornecidos")
     parser.add_argument("--fork-dir", default="p2script", help="Checkout do fork p2unrealscript")
     parser.add_argument("--wasm-repo", default=os.environ.get("GITHUB_REPOSITORY", "havaianasdestruido/Postal2WASM"))
@@ -157,17 +163,24 @@ def main() -> int:
         if asset_root.is_dir():
             asset_extensions = {".u", ".utx", ".usx", ".uax", ".ukx", ".unr", ".fuk", ".umx", ".ogg", ".int", ".ini"}
             content_out = out_dir / "content"
-            for item in sorted(asset_root.rglob("*")):
-                if not item.is_file() or item.suffix.lower() not in asset_extensions:
+            roots = [asset_root / name.strip() for name in args.asset_roots.split(",") if name.strip()]
+            allow_patterns = [pattern.strip().replace("\\", "/") for pattern in (args.asset_paths or "").split(";") if pattern.strip()]
+            for base in roots:
+                if not base.is_dir():
                     continue
-                rel = item.relative_to(asset_root).as_posix()
-                payload = item.read_bytes()
-                digest = sha256_bytes(payload)
-                safe_name = Path(rel).name
-                url_path = f"content/{digest[:16]}-{safe_name}"
-                content_out.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, out_dir / url_path)
-                game_asset_entries.append({"path": rel, "url": f"./{url_path}", "size": len(payload), "sha256": digest})
+                for item in sorted(base.rglob("*")):
+                    if not item.is_file() or item.suffix.lower() not in asset_extensions:
+                        continue
+                    rel = item.relative_to(asset_root).as_posix()
+                    if allow_patterns and not any(Path(rel).match(pattern) for pattern in allow_patterns):
+                        continue
+                    payload = item.read_bytes()
+                    digest = sha256_bytes(payload)
+                    safe_name = Path(rel).name
+                    url_path = f"content/{digest[:16]}-{safe_name}"
+                    content_out.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(item, out_dir / url_path)
+                    game_asset_entries.append({"path": rel, "url": f"./{url_path}", "size": len(payload), "sha256": digest})
     has_map = any(str(e["path"]).lower().endswith((".unr", ".fuk")) for e in game_asset_entries)
     has_audio = any(str(e["path"]).lower().endswith((".uax", ".umx", ".ogg")) for e in game_asset_entries)
     if args.require_game_assets and not (has_map and has_audio):

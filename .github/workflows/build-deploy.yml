@@ -173,6 +173,9 @@ jobs:
         run: python3 scripts/scan_natives.py p2script --check --doc docs/natives.md
 
       - name: Test runtime (host)
+        env:
+          P2_ASSET_DIR: ${{ github.workspace }}/game-assets
+          P2SCRIPT_DIR: p2script
         run: |
           set -uo pipefail
           if CARGO_TERM_COLOR=never cargo test --manifest-path runtime/Cargo.toml > /tmp/step.log 2>&1; then
@@ -269,6 +272,8 @@ jobs:
             --wasm-file .build/wasm-bindgen/postal2_runtime_bg.wasm \
             --wasm-glue-file .build/wasm-bindgen/postal2_runtime.js \
             --scripts-dir .build/scripts \
+            --assets-dir game-assets \
+            --require-game-assets \
             --fork-dir p2script \
             --fork-ref "$FORK_REF" \
             --trigger "${{ github.event_name }}" \
@@ -281,7 +286,8 @@ jobs:
             --require-fork-sha \
             --expected-fork-sha "${{ steps.fork_meta.outputs.fork_sha }}" \
             --require-wasm \
-            --require-wasm-glue
+            --require-wasm-glue \
+            --require-game-assets
           node --check dist/sw.js
           node --check "dist/$(jq -r '.assets.loader' dist/build-info.json)"
           cp "dist/$(jq -r '.assets.wasmGlue' dist/build-info.json)" /tmp/p2-glue-check.mjs

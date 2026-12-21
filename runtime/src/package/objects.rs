@@ -148,6 +148,43 @@ pub struct SoundData {
 
 impl SoundData {
     pub fn parse(bytes: &[u8]) -> Result<Self, PackageError> {
+        // UE2 `USound::Serialize` appends native wave data after tagged
+        // properties. Postal 2 stores the PCM as an embedded RIFF/WAVE chunk,
+        // often preceded by 10 bytes of engine metadata. Support both that
+        // shipped format and the compact synthetic fixture format below.
+        if let Some(offset) = bytes
+            .windows(12)
+            .position(|w| &w[..4] == b"RIFF" && &w[8..12] == b"WAVE")
+        {
+            let riff_len =
+                u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            let end = offset
+                .checked_add(8)
+                .and_then(|n| n.checked_add(riff_len))
+                .filter(|&n| n <= bytes.len())
+                .ok_or(PackageError::UnexpectedEof {
+                    needed: offset.saturating_add(8).saturating_add(riff_len),
+                    available: bytes.len(),
+                })?;
+            let wave = &bytes[offset..end];
+            let fmt = wave
+                .windows(4)
+                .position(|w| w == b"fmt ")
+                .filter(|&p| p + 24 <= wave.len())
+                .ok_or(PackageError::InvalidOffset {
+                    table: "wave fmt",
+                    offset,
+                })?;
+            let channels = u16::from_le_bytes([wave[fmt + 10], wave[fmt + 11]]).max(1);
+            let sample_rate =
+                u32::from_le_bytes(wave[fmt + 12..fmt + 16].try_into().unwrap()).max(1);
+            return Ok(Self {
+                format_tag: "PCM".to_string(),
+                sample_rate,
+                channels,
+                payload: wave.to_vec(),
+            });
+        }
         let mut r = BinaryReader::new(bytes);
         let format_tag = r.read_fstring()?;
         let sample_rate = r.read_u32()?;
@@ -171,6 +208,14 @@ pub struct MusicData {
 
 impl MusicData {
     pub fn parse(bytes: &[u8]) -> Result<Self, PackageError> {
+        // UE2 package exports can contain a length/flags prefix before the
+        // Ogg stream. Keep the exact container when present.
+        if let Some(offset) = bytes.windows(4).position(|w| w == b"OggS") {
+            return Ok(Self {
+                codec: "OGG".to_string(),
+                payload: bytes[offset..].to_vec(),
+            });
+        }
         let mut r = BinaryReader::new(bytes);
         let codec = r.read_fstring()?;
         let len = r.read_u32()? as usize;

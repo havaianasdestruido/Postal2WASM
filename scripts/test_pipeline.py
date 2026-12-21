@@ -93,6 +93,7 @@ class PipelineTests(unittest.TestCase):
                 "--wasm-file", str(wasm_file),
                 "--scripts-dir", str(scripts_dir),
                 "--assets-dir", str(assets_dir),
+                "--asset-paths", "Maps/Entry.unr;Sounds/Weapons.uax",
                 "--fork-dir", str(fake_fork),
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -151,6 +152,7 @@ class PipelineTests(unittest.TestCase):
                 "--wasm-file", str(wasm_file),
                 "--scripts-dir", str(scripts_dir),
                 "--assets-dir", str(assets_dir),
+                "--asset-paths", "Maps/Entry.unr;Sounds/Weapons.uax",
                 "--fork-dir", str(fake_fork),
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
