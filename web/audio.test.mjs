@@ -93,3 +93,40 @@ test("worklet streams planar PCM across render blocks", () => {
   assert.deepEqual([...next[0]], [3, 0]);
   assert.equal(processor.frames, 0);
 });
+
+function wave(bits, samples) {
+  const width = bits / 8, size = samples.length * width;
+  const bytes = new ArrayBuffer(44 + size + (size & 1));
+  const view = new DataView(bytes);
+  const tag = (p, s) => [...s].forEach((ch, i) => view.setUint8(p + i, ch.charCodeAt(0)));
+  tag(0, "RIFF"); view.setUint32(4, bytes.byteLength - 8, true); tag(8, "WAVE");
+  tag(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, 22050, true);
+  view.setUint32(28, 22050 * width, true); view.setUint16(32, width, true);
+  view.setUint16(34, bits, true); tag(36, "data"); view.setUint32(40, size, true);
+  samples.forEach((sample, i) => {
+    for (let b = 0; b < width; b++) view.setUint8(44 + i * width + b, sample >> (8 * b) & 255);
+  });
+  return bytes;
+}
+
+test("decodes integer PCM and rejects malformed or compressed WAVE", () => {
+  const ctx = context();
+  ctx.createBuffer = (channels, frames, rate) => {
+    const data = Array.from({ length: channels }, () => new Float32Array(frames));
+    return { rate, getChannelData: c => data[c] };
+  };
+  const mixer = new AudioMixer(ctx);
+  for (const [bits, samples, expected] of [
+    [8, [0, 128], [-1, 0]], [16, [-32768, 0], [-1, 0]],
+    [24, [-8388608, 0], [-1, 0]], [32, [-2147483648, 0], [-1, 0]],
+  ]) {
+    const result = mixer.decodePcmWave(wave(bits, samples));
+    assert.equal(result.rate, 22050);
+    assert.deepEqual([...result.getChannelData(0)], expected);
+  }
+  const compressed = wave(16, [0]);
+  new DataView(compressed).setUint16(20, 3, true);
+  assert.throws(() => mixer.decodePcmWave(compressed), /Unsupported/);
+  assert.throws(() => mixer.decodePcmWave(wave(16, [0]).slice(0, 45)), /RIFF/);
+});

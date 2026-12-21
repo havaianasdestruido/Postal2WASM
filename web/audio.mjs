@@ -35,6 +35,58 @@ export class AudioMixer {
     return this.context.decodeAudioData(bytes.slice(0));
   }
 
+  decodePcmWave(bytes) {
+    const view = new DataView(bytes);
+    const tag = offset => String.fromCharCode(...new Uint8Array(bytes, offset, 4));
+    if (view.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE")
+      throw new Error("Expected RIFF WAVE");
+    const end = view.getUint32(4, true) + 8;
+    if (end > view.byteLength || end < 12) throw new Error("Invalid RIFF size");
+    let format = null, data = null;
+    for (let offset = 12; offset < end;) {
+      if (offset + 8 > end) throw new Error("Truncated WAVE chunk");
+      const name = tag(offset), size = view.getUint32(offset + 4, true);
+      const start = offset + 8;
+      if (start + size > end) throw new Error("Truncated WAVE payload");
+      if (name === "fmt ") {
+        if (size < 16 || format) throw new Error("Invalid WAVE format chunk");
+        format = {
+          codec: view.getUint16(start, true), channels: view.getUint16(start + 2, true),
+          rate: view.getUint32(start + 4, true), align: view.getUint16(start + 12, true),
+          bits: view.getUint16(start + 14, true),
+        };
+      } else if (name === "data") {
+        if (data) throw new Error("Multiple WAVE data chunks unsupported");
+        data = { start, size };
+      }
+      offset = start + size + (size & 1);
+      if (offset > end) throw new Error("Missing WAVE chunk padding");
+    }
+    if (!format || !data) throw new Error("Missing WAVE format or data");
+    const { codec, channels, rate, align, bits } = format;
+    if (codec !== 1 || ![8, 16, 24, 32].includes(bits))
+      throw new Error("Unsupported WAVE encoding");
+    const width = bits / 8;
+    if (!channels || channels > 8 || rate < 8000 || rate > 192000 ||
+        align !== channels * width || !data.size || data.size % align)
+      throw new Error("Invalid PCM layout");
+    const frames = data.size / align;
+    const buffer = this.context.createBuffer(channels, frames, rate);
+    for (let c = 0; c < channels; c++) {
+      const out = buffer.getChannelData(c);
+      for (let i = 0; i < frames; i++) {
+        const p = data.start + i * align + c * width;
+        if (bits === 8) out[i] = (view.getUint8(p) - 128) / 128;
+        else if (bits === 16) out[i] = view.getInt16(p, true) / 32768;
+        else if (bits === 24) {
+          const raw = view.getUint8(p) | view.getUint8(p + 1) << 8 | view.getUint8(p + 2) << 16;
+          out[i] = ((raw << 8) >> 8) / 8388608;
+        } else out[i] = view.getInt32(p, true) / 2147483648;
+      }
+    }
+    return buffer;
+  }
+
   volume(category, value) {
     const gain = category === "master" ? this.master : this.buses.get(category);
     if (!gain || !Number.isFinite(value)) throw new RangeError("Invalid volume");
@@ -87,7 +139,20 @@ export class AudioMixer {
 // The browser requires a gesture before audio can start. Keep creation lazy.
 export function installAudioHost(target = window) {
   let mixer = null;
+  let resumeOnVisible = false;
+  const visibility = () => {
+    if (!mixer) return;
+    const context = mixer.context;
+    if (target.document.hidden) {
+      resumeOnVisible = context.state === "running";
+      if (resumeOnVisible) void context.suspend().catch(() => {});
+    } else if (resumeOnVisible) {
+      resumeOnVisible = false;
+      void context.resume().catch(() => {});
+    }
+  };
   const activate = () => {
+    if (target.document?.hidden) return;
     const AudioContextClass = target.AudioContext || target.webkitAudioContext;
     if (!AudioContextClass) return;
     try {
@@ -99,11 +164,16 @@ export function installAudioHost(target = window) {
   };
   target.addEventListener("pointerdown", activate);
   target.addEventListener("keydown", activate);
+  target.document?.addEventListener("visibilitychange", visibility);
   const host = {
     get mixer() { return mixer; },
+    updateListener(position, forward, up) {
+      if (mixer) mixer.listener(position, forward, up);
+    },
     dispose() {
       target.removeEventListener("pointerdown", activate);
       target.removeEventListener("keydown", activate);
+      target.document?.removeEventListener("visibilitychange", visibility);
       if (mixer) void mixer.context.close();
       mixer = null;
     },
