@@ -27,6 +27,7 @@
 //! nas Phases 07-09 sobre este mesmo projeto (veja docs/adr/ADR-002).
 
 pub mod hud;
+pub mod fixed_step;
 pub mod metrics;
 pub mod package;
 pub mod renderer;

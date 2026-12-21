@@ -13,6 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Event, EventTarget, HtmlCanvasElement, Window};
 
 use crate::metrics::{FrameMetrics, FrameReport};
+use crate::fixed_step::{interpolate_camera, FixedClock};
 use crate::renderer::camera::Camera;
 use crate::renderer::canvas2d::{Canvas, TextAlign};
 use crate::renderer::gpu::{self, WgpuRenderer};
@@ -22,6 +23,35 @@ use crate::renderer::scene::Scene;
 use crate::sizing;
 
 type StateRc = Rc<RefCell<State>>;
+
+/// Convert UE coordinates (forward X, left Y, up Z) to Web Audio coordinates.
+fn audio_vector(v: [f32; 3], scale: f32) -> js_sys::Array {
+    js_sys::Array::of3(
+        &JsValue::from_f64(f64::from(-v[1] * scale)),
+        &JsValue::from_f64(f64::from(v[2] * scale)),
+        &JsValue::from_f64(f64::from(-v[0] * scale)),
+    )
+}
+
+fn update_audio_listener(camera: &Camera) {
+    let global = js_sys::global();
+    let Ok(host) = js_sys::Reflect::get(&global, &JsValue::from_str("__POSTAL2_AUDIO__")) else {
+        return;
+    };
+    let Ok(method) = js_sys::Reflect::get(&host, &JsValue::from_str("updateListener")) else {
+        return;
+    };
+    let Ok(method) = method.dyn_into::<js_sys::Function>() else {
+        return;
+    };
+    // Use 100 UE units per audio distance unit.
+    let _ = method.call3(
+        &host,
+        &audio_vector(camera.position, 0.01),
+        &audio_vector(camera.forward(), 1.0),
+        &audio_vector(camera.up(), 1.0),
+    );
+}
 /// O closure de `requestAnimationFrame` mora FORA do `State` para o proprio
 /// closure poder emprestar o estado sem auto-referencia.
 type FrameCbRc = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
@@ -103,6 +133,7 @@ async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, deb
             let state = Rc::new(RefCell::new(State::new(
                 window, document, canvas, renderer, debug, opts,
             )));
+            state.borrow_mut().controller = CameraController::from_query(&search);
             // A surface nasce 1x1 no init; ajusta para o tamanho real ja.
             state.borrow_mut().resize_to_fit();
 
@@ -129,6 +160,8 @@ struct State {
 
     metrics: FrameMetrics,
     last_time_ms: Option<f64>,
+    clock: FixedClock,
+    previous_camera: Camera,
     paused: bool,
     frame_id: Option<i32>,
 
@@ -191,6 +224,8 @@ impl State {
             opts,
             metrics: FrameMetrics::new(1.0),
             last_time_ms: None,
+            clock: FixedClock::new(60, 6),
+            previous_camera: camera,
             paused: false,
             frame_id: None,
             pointer_lock_retries: 0,
@@ -281,6 +316,8 @@ impl State {
             return;
         }
         self.paused = true;
+        self.clock.reset();
+        self.previous_camera = self.camera;
         self.input.clear();
         if let Some(id) = self.frame_id.take() {
             let _ = self.window.cancel_animation_frame(id);
@@ -295,6 +332,8 @@ impl State {
         }
         self.paused = false;
         self.last_time_ms = None;
+        self.clock.reset();
+        self.previous_camera = self.camera;
         self.metrics.reset();
         self.resize_to_fit();
         true
@@ -356,8 +395,7 @@ impl State {
             _ => 0.0,
         };
         self.last_time_ms = Some(now_ms);
-        let dt_f = dt.min(0.1) as f32;
-        self.elapsed += dt_f;
+        let plan = self.clock.advance(now_ms);
 
         if dt > 0.0 {
             if let Some(report) = self.metrics.push(dt) {
@@ -378,30 +416,31 @@ impl State {
 
         self.poll_gamepad_gesture();
 
-        // Entrada: movimento + FOV das opcoes.
         self.camera.fov_deg = self.opts.fov_deg;
-        self.controller
-            .update(&mut self.camera, &self.input, dt_f);
+        for _ in 0..plan.steps {
+            self.previous_camera = self.camera;
+            self.elapsed += plan.step_seconds;
+            self.controller.update(&mut self.camera, &self.input, plan.step_seconds);
 
-        // Particulas: integra e re-bakeia billboards com os eixos da camera.
-        let right = self.camera.right();
-        let up = self.camera.up();
-        let mut rng_state = self.rng;
-        {
+            // Advance particles on the same fixed clock as movement.
+            let right = self.camera.right();
+            let up = self.camera.up();
+            let mut rng_state = self.rng;
             let mut rng = || {
                 rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 (rng_state >> 8) as f32 / 16_777_216.0
             };
-            self.scene
-                .update_particles(dt_f, &mut rng, right, up);
+            self.scene.update_particles(plan.step_seconds, &mut rng, right, up);
+            self.rng = rng_state;
         }
-        self.rng = rng_state;
+        let render_camera = interpolate_camera(self.previous_camera, self.camera, plan.alpha);
+        update_audio_listener(&render_camera);
 
         self.refresh_canvas();
 
         if let Err(e) = self
             .renderer
-            .render(&self.scene, &self.camera, self.elapsed)
+            .render(&self.scene, &render_camera, self.elapsed)
         {
             web_sys::console::log_1(&format!("[Postal2WASM] render: {e}").into());
         }
@@ -565,19 +604,22 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
     {
         let s = state.clone();
         let cb = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-            let pressed = event
-                .dyn_ref::<web_sys::KeyboardEvent>()
-                .map(|e| !e.repeat())
-                .unwrap_or(true);
-            let code = event
-                .dyn_ref::<web_sys::KeyboardEvent>()
-                .map(|e| e.code())
-                .unwrap_or_default();
+            let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else { return };
+            if key.ctrl_key() && key.code() != "ControlLeft" && key.code() != "ControlRight"
+                || key.meta_key() || key.alt_key() {
+                return;
+            }
+            let code = key.code();
             let mut g = s.borrow_mut();
-            if pressed {
+            if !key.repeat() {
                 g.on_gesture();
             }
-            g.on_key(&code, pressed);
+            if g.document.pointer_lock_element().is_some() {
+                if crate::renderer::input::key_action(&code).is_some() {
+                    event.prevent_default();
+                }
+                g.on_key(&code, true);
+            }
         });
         on_event(
             window.unchecked_ref::<EventTarget>(),
@@ -585,6 +627,13 @@ fn install_listeners(state: &StateRc, frame_cb: &FrameCbRc) {
             cb,
             &mut st.listeners,
         );
+    }
+    {
+        let s = state.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+            s.borrow_mut().input.clear();
+        });
+        on_event(window.unchecked_ref::<EventTarget>(), "blur", cb, &mut st.listeners);
     }
     {
         let s = state.clone();
