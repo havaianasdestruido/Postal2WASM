@@ -94,8 +94,60 @@ que o jogo realmente desenha (e não só que o loop de frames roda).
 
 Checklist e critérios de aceite: `PHASES.md` (Phase 06).
 
-## Conteúdo planejado (phases 07–09)
+## Entregue na Fase 07 (áudio, input base e loop do jogo)
 
-- `src/audio.rs` — Web Audio API (Phase 07)
-- `src/input.rs` — Pointer Lock, teclado, mouse, gamepad completos (Phase 07;
-  `src/renderer/input.rs` já cobre o movimento/mouse look da câmera)
+Tudo abaixo roda no host (sem `wasm32`) e é coberto por
+`tests/phase07_gameplay_headless.rs`; a camada `wasm32` fica em
+`audio/{browser,driver}.rs`, `input/browser.rs` e `app.rs`.
+
+- `src/audio/codec.rs` — parse de `Sound` (PCM 8/16-bit, 1..2 canais) e de
+  `Music` (OGG/Vorbis: header ID, taxa, canais, duração por página,
+  validação de CRC32). O host não decodifica Vorbis: o navegador faz isso por
+  `decodeAudioData`; aqui só se conhece o container.
+- `src/audio/mixer.rs` — mixer em Rust puro: vozes com prioridade/roubo,
+  ganho por categoria (`Sfx`/`Voice`/`Music`/`UI`), atenuação por
+  `SoundRadius`, pan estéreo pela rotação do ouvinte (yaw UE2), música com
+  loop/fade e `ReverbPreset::from_zone_name` (`Cave`, `Outdoor`, ...).
+  Produz `MixCommand` — o mixer **não** conhece a Web Audio API.
+- `src/audio/browser.rs` — grafo `AudioContext`: `AudioBufferSourceNode →
+  GainNode → StereoPannerNode → bus → master → AudioWorkletNode(limitador) →
+  destination`, reverb por `ConvolverNode` com resposta ao impulso
+  sintetizada, `decodeAudioData` para os payloads crus.
+- `src/audio/bridge.rs` — a ponte entre a VM (natives `PlaySound`,
+  `PlayOwnedSound`, `PlayMusic`, `StopMusic`, `GetSoundDuration`) e o mixer:
+  resolve `AssetRef` → `.uax` no VFS (`decode_object_for_browser`), guarda o
+  payload cru para o navegador e aplica `ESoundSlot` → categoria.
+- `src/audio/driver.rs` — ciclo por frame do `app.rs`: lê assets do VFS,
+  decodifica (o `await` acontece com o estado do jogo solto), avança o mixer
+  com a câmera como ouvinte e publica `globalThis.__POSTAL2_AUDIO__`.
+- `src/input/keys.rs`/`bindings.rs` — `KeyboardEvent.code` (posição física:
+  WASD funciona em ABNT2/AZERTY) → `EInputKey` do UE2, binds de
+  `[Engine.Input]` do `User.ini`, `MouseConfig` (sensibilidade, inversão,
+  suavização) e `GameAction` (mover, pular, agachar, correr, usar, recarregar,
+  menu, trocar de arma).
+- `src/input/inject.rs` — `InputSource` acumula `aBaseX/aBaseY/aMouseX/aMouseY`
+  e bordas de tecla, `process(dt)` devolve `ProcessedInput`
+  (`aForward/aStrafe/aTurn/aLookUp/aUp/bRun/bDuck`) e a injeção escreve esses
+  valores no `PlayerController`/`PlayerInput` da VM (Fase 05).
+- `src/loop/clock.rs` — `GameClock`: passos fixos de 30 ou 60 Hz, teto de
+  passos por frame, descarte do tempo de aba em segundo plano, pausa/retomada
+  e `alpha` de interpolação.
+- `src/player/` — `movement.rs` (física do `Pawn`: andar/correr/agachar,
+  pulo, escada, colisão), `shooting.rs` (armas, cadência, recarga, raycast
+  AABB), `session.rs` (`PlayerSession::tick` = física + mira + tiro + sons,
+  auto-aim do `aim_cone_deg`, HUD).
+- `app.rs` — amarra tudo: `requestAnimationFrame` → `GameClock::advance` →
+  N × `step_fixed` (entrada → `PlayerSession` → VM opcional) → áudio na
+  câmera interpolada → render WebGPU. `__POSTAL2_PHASE07__` publica
+  `tickHz/totalSteps/alpha/shots/weapon/ammo/audioRunning` para o smoke test.
+
+**Teclas do navegador:** `Tab`, `F5`, `Ctrl+W`, `Ctrl+T`, `Ctrl+N` e `Alt+Tab`
+não são canceláveis por uma página; `decide_key_capture()` documenta cada caso
+e o runtime só chama `preventDefault` com Pointer Lock ativo. A `Keyboard Lock
+API` (`navigator.keyboard.lock()`) é pedida em fullscreen quando existe.
+
+**Autoplay:** o `AudioContext` nasce no boot, mas o `resume()` (e o
+`addModule` do `AudioWorklet`) só acontece no primeiro gesto do usuário
+(`pointerdown`/`keydown`/botão de gamepad).
+
+Checklist e critérios de aceite: `PHASES.md` (Phase 07).

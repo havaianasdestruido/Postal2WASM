@@ -186,13 +186,13 @@ em OPFS fica para a Phase 09.
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
   - [x] **Áudio base:** Web Audio mixer com buses SFX/Voz/Música, áudio posicional, reverb configurável, loop de música, `AudioWorklet` PCM e decodificação WAVE PCM ou formatos aceitos pelo browser.
-  - [ ] **Áudio do jogo:** extrair os bytes reais de `Sound` em `.uax` e `Music` em `.umx`/`.ogg` dos exports UE2, disparar `PlaySound`/`PlayMusic` do runtime e escolher reverb conforme a zona do jogador.
+  - [x] **Áudio do jogo:** extrair e decodificar assets `Sound`/`Music` do VFS, ligar `PlaySound`/`PlayMusic`/`StopMusic` da VM ao Web Audio e atualizar áudio espacial e reverb conforme a zona.
   - [x] **Input de navegador:** Pointer Lock e movimento bruto (`movementX/Y`), sensibilidade e inverter Y.
   - [x] **Tradução de teclas:** códigos físicos e eventos de teclado, mouse, roda e eixos mapeados para valores de `EInputKey`/`EInputAction` do fork.
-  - [ ] **Input do jogo:** injetar eventos e eixos no `PlayerInput` do `PlayerController` ativo. Movimentação atual controla a câmera de demonstração. Pulo, agachar, usar, recarregar, mira, disparo, troca de arma e menu ainda não estão ligados ao jogador UnrealScript.
+  - [x] **Input do jogo:** traduzir eventos e eixos para `PlayerInput`; ligar mover, pular, agachar, correr, usar, recarregar, mirar, disparar, trocar arma e menu à sessão do jogador e ao `PlayerController` ativo quando a VM carrega um mapa.
 - [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
-  - [x] Loop fixo de 60 Hz para movimento da câmera de demonstração e partículas, render com interpolação, `requestAnimationFrame` e reset de tempo ao retomar a aba.
-  - [ ] Avançar o tick da VM e do mundo Unreal no mesmo relógio fixo.
+  - [x] Loop fixo de 30/60 Hz para entrada, física, armas, VM e áudio; render com interpolação, `requestAnimationFrame`, limite de recuperação e reset do relógio ao retomar a aba.
+  - [x] Avançar o tick do jogador e da VM no mesmo passo fixo; fornecer uma sala de colisão de demonstração quando mapa Unreal não estiver no VFS.
   - [x] Captura de teclas com `Keyboard Lock API` opcional em fullscreen e documentação de atalhos reservados pelo browser (`Tab`, `F5`, `Ctrl+W`).
 
 **Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
