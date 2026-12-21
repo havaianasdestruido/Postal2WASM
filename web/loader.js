@@ -228,6 +228,12 @@
 
   async function boot() {
     try {
+      const { installKeyboardLock } = await import("./keyboard_lock.mjs");
+      installKeyboardLock({ enabled: new URLSearchParams(location.search).get("keyboardLock") === "1" });
+    } catch (error) {
+      console.warn("[Postal2WASM] Keyboard Lock indisponivel:", error);
+    }
+    try {
       const { installAudioHost } = await import("./audio.mjs");
       globalThis.__POSTAL2_AUDIO__ = installAudioHost();
     } catch (error) {
