@@ -130,3 +130,24 @@ test("decodes integer PCM and rejects malformed or compressed WAVE", () => {
   assert.throws(() => mixer.decodePcmWave(compressed), /Unsupported/);
   assert.throws(() => mixer.decodePcmWave(wave(16, [0]).slice(0, 45)), /RIFF/);
 });
+
+test("plays decoded OGG through browser decoding and PCM WAVE through the strict decoder", async () => {
+  const ctx = context();
+  ctx.createBuffer = (channels, frames, rate) => {
+    const samples = Array.from({ length: channels }, () => new Float32Array(frames));
+    return { channels, frames, rate, getChannelData: channel => samples[channel] };
+  };
+  let compressedDecodeCalls = 0;
+  ctx.decodeAudioData = async bytes => { compressedDecodeCalls++; return { encoded: bytes }; };
+  const mixer = new AudioMixer(ctx);
+  const ogg = new ArrayBuffer(4);
+  new Uint8Array(ogg).set([0x4f, 0x67, 0x67, 0x53]);
+  const oggSource = await mixer.playEncoded(ogg, { category: "music", loop: true });
+  assert.equal(compressedDecodeCalls, 1);
+  assert.equal(oggSource.loop, true);
+  assert.equal(oggSource.buffer.encoded.byteLength, 4);
+  const wavSource = await mixer.playEncoded(wave(16, [0]), { category: "sfx" });
+  assert.equal(wavSource.buffer.channels, 1);
+  assert.equal(wavSource.buffer.frames, 1);
+  await assert.rejects(mixer.playEncoded(new Uint8Array(4)), /ArrayBuffer/);
+});

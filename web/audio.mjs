@@ -35,6 +35,14 @@ export class AudioMixer {
     return this.context.decodeAudioData(bytes.slice(0));
   }
 
+  async playEncoded(bytes, options = {}) {
+    if (!(bytes instanceof ArrayBuffer)) throw new TypeError("Audio data must be an ArrayBuffer");
+    const riff = bytes.byteLength >= 12 &&
+      new DataView(bytes).getUint32(0, false) === 0x52494646;
+    const buffer = riff ? this.decodePcmWave(bytes) : await this.decode(bytes);
+    return this.play(buffer, options);
+  }
+
   decodePcmWave(bytes) {
     const view = new DataView(bytes);
     const tag = offset => String.fromCharCode(...new Uint8Array(bytes, offset, 4));
@@ -169,6 +177,10 @@ export function installAudioHost(target = window) {
     get mixer() { return mixer; },
     updateListener(position, forward, up) {
       if (mixer) mixer.listener(position, forward, up);
+    },
+    playEncoded(bytes, options) {
+      if (!mixer) return Promise.reject(new Error("Audio requires a user gesture first"));
+      return mixer.playEncoded(bytes, options);
     },
     dispose() {
       target.removeEventListener("pointerdown", activate);
