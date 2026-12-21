@@ -126,6 +126,28 @@ impl Default for CameraController {
     }
 }
 
+impl CameraController {
+    /// Configure camera input from URL options. Invalid values keep defaults.
+    pub fn from_query(query: &str) -> Self {
+        let mut controller = Self::default();
+        for pair in query.trim_start_matches('?').split('&') {
+            let Some((key, value)) = pair.split_once('=') else { continue };
+            match key {
+                "sensitivity" => {
+                    if let Ok(value) = value.parse::<f32>() {
+                        if value.is_finite() && (0.1..=10.0).contains(&value) {
+                            controller.mouse_sensitivity = DEFAULT_MOUSE_SENSITIVITY * value;
+                        }
+                    }
+                }
+                "invertY" => controller.invert_y = value == "1" || value == "true",
+                _ => {}
+            }
+        }
+        controller
+    }
+}
+
 /// Normaliza um angulo URU para `[0, 65536)`.
 pub fn wrap_uru(v: i32) -> i32 {
     v.rem_euclid(65536)
@@ -221,6 +243,16 @@ impl CameraController {
 mod tests {
     use super::*;
     use crate::vm::value::rad_to_uru;
+
+    #[test]
+    fn query_options_validate_sensitivity() {
+        let controller = CameraController::from_query("?sensitivity=2&invertY=1");
+        assert_eq!(controller.mouse_sensitivity, DEFAULT_MOUSE_SENSITIVITY * 2.0);
+        assert!(controller.invert_y);
+        for value in ["NaN", "inf", "0", "-1", "11", "invalid"] {
+            assert_eq!(CameraController::from_query(&format!("?sensitivity={value}")).mouse_sensitivity, DEFAULT_MOUSE_SENSITIVITY);
+        }
+    }
 
     #[test]
     fn key_mapping_covers_wasd_and_arrows() {
