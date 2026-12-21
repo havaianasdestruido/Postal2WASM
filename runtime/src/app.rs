@@ -53,7 +53,7 @@ thread_local! {
 }
 
 /// Ponto de entrada chamado por `postal2_start` (glue wasm-bindgen).
-pub fn start(debug: bool) {
+pub fn start(debug: bool, assets: Vec<(String, Vec<u8>)>) {
     if STARTED.with(|started| started.replace(true)) {
         web_sys::console::log_1(
             &"[Postal2WASM] postal2_start ja foi chamado; ignorando.".into(),
@@ -80,10 +80,10 @@ pub fn start(debug: bool) {
         return;
     };
 
-    wasm_bindgen_futures::spawn_local(boot(window, document, canvas, debug));
+    wasm_bindgen_futures::spawn_local(boot(window, document, canvas, debug, assets));
 }
 
-async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, debug: bool) {
+async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, debug: bool, assets: Vec<(String, Vec<u8>)>) {
     // Tamanho inicial do buffer ANTES de qualquer getContext(...).
     let (bw, bh) = sizing::compute_backing_size(
         canvas.client_width(),
@@ -119,7 +119,7 @@ async fn boot(window: Window, document: Document, canvas: HtmlCanvasElement, deb
     match WgpuRenderer::init(canvas.clone(), &opts).await {
         Ok(renderer) => {
             let state = Rc::new(RefCell::new(State::new(
-                window, document, canvas, renderer, debug, opts,
+                window, document, canvas, renderer, debug, opts, assets,
             )));
             // A surface nasce 1x1 no init; ajusta para o tamanho real ja.
             state.borrow_mut().resize_to_fit();
@@ -220,6 +220,7 @@ impl State {
         renderer: WgpuRenderer,
         debug: bool,
         opts: RenderOptions,
+        assets: Vec<(String, Vec<u8>)>,
     ) -> Self {
         let scene = Scene::demo();
         let hud_base = scene.canvas.clone();
@@ -268,6 +269,16 @@ impl State {
             );
         }
 
+        let mut vfs = crate::vfs::Vfs::new();
+        for (path, bytes) in assets {
+            let layer = if path.to_ascii_lowercase().starts_with("scripts/") {
+                crate::vfs::VfsLayer::SiteScripts
+            } else {
+                crate::vfs::VfsLayer::SiteAssets
+            };
+            vfs.mount(layer, &path, bytes);
+        }
+
         Self {
             window,
             document,
@@ -294,7 +305,7 @@ impl State {
             sim_world,
             audio,
             vm: None,
-            vfs: crate::vfs::Vfs::new(),
+            vfs,
             last_tick: None,
             simulated_once: false,
             hud_fps: 0.0,

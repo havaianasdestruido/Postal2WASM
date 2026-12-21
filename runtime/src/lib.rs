@@ -58,6 +58,30 @@ mod app;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static PRELOADED_ASSETS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn postal2_mount_asset(path: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let path = path.trim().replace('\\', "/");
+    if path.is_empty() || path.split('/').any(|part| part == "..") {
+        return Err(JsValue::from_str("invalid VFS asset path"));
+    }
+    if bytes.is_empty() {
+        return Err(JsValue::from_str("empty VFS asset"));
+    }
+    PRELOADED_ASSETS.with(|assets| assets.borrow_mut().push((path, bytes.to_vec())));
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn take_preloaded_assets() -> Vec<(String, Vec<u8>)> {
+    PRELOADED_ASSETS.with(|assets| std::mem::take(&mut *assets.borrow_mut()))
+}
+
 /// Versao da ABI crua (`extern "C"`) exposta ao loader.
 ///
 /// Mantida para o caminho legado do loader (instancia sem glue wasm-bindgen).
@@ -76,7 +100,7 @@ pub extern "C" fn postal2_runtime_version() -> u32 {
 #[wasm_bindgen]
 pub fn postal2_start(debug: bool) {
     console_error_panic_hook::set_once();
-    app::start(debug);
+    app::start(debug, take_preloaded_assets());
 }
 
 #[cfg(test)]

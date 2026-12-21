@@ -59,6 +59,8 @@ def main() -> int:
         help="Glue ESM gerado por wasm-bindgen (postal2_runtime.js) para a Fase 03 (opcional)",
     )
     parser.add_argument("--scripts-dir", default=None, help="Pasta com artefatos de scripts")
+    parser.add_argument("--assets-dir", default=os.environ.get("P2_ASSET_DIR"), help="Raiz dos pacotes UE2 de Postal 2 (ou P2_ASSET_DIR)")
+    parser.add_argument("--require-game-assets", action="store_true", help="Falha se mapas ou audio UE2 nao forem fornecidos")
     parser.add_argument("--fork-dir", default="p2script", help="Checkout do fork p2unrealscript")
     parser.add_argument("--wasm-repo", default=os.environ.get("GITHUB_REPOSITORY", "havaianasdestruido/Postal2WASM"))
     parser.add_argument("--fork-repo", default="havaianasdestruido/p2unrealscript")
@@ -114,6 +116,7 @@ def main() -> int:
     # 2. Artefatos de scripts compilados/indexados com hash no nome
     script_stats = None
     script_assets: list[str] = []
+    script_manifest_entries: list[dict[str, object]] = []
     if args.scripts_dir:
         scripts_src = Path(args.scripts_dir)
         if not scripts_src.is_absolute():
@@ -134,8 +137,47 @@ def main() -> int:
                 shutil.copy2(item, scripts_out / hashed_name)
                 rel = f"scripts/{hashed_name}"
                 script_assets.append(rel)
+                script_manifest_entries.append({
+                    "path": rel,
+                    "url": f"./{rel}",
+                    "size": item.stat().st_size,
+                    "sha256": sha256_file(item),
+                })
                 precache_urls.append(f"./{rel}")
     assets["scripts"] = script_assets
+
+    # 2b. Pacotes UE2 sao mantidos fora do Git; o build os empacota a partir
+    # de uma instalacao de jogo autorizada. O caminho VFS original fica no
+    # manifesto, enquanto a URL distribuida inclui SHA para cache imutavel.
+    game_asset_entries: list[dict[str, object]] = []
+    if args.assets_dir:
+        asset_root = Path(args.assets_dir)
+        if not asset_root.is_absolute():
+            asset_root = repo_root / asset_root
+        if asset_root.is_dir():
+            asset_extensions = {".u", ".utx", ".usx", ".uax", ".ukx", ".unr", ".fuk", ".umx", ".ogg", ".int", ".ini"}
+            content_out = out_dir / "content"
+            for item in sorted(asset_root.rglob("*")):
+                if not item.is_file() or item.suffix.lower() not in asset_extensions:
+                    continue
+                rel = item.relative_to(asset_root).as_posix()
+                payload = item.read_bytes()
+                digest = sha256_bytes(payload)
+                safe_name = Path(rel).name
+                url_path = f"content/{digest[:16]}-{safe_name}"
+                content_out.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, out_dir / url_path)
+                game_asset_entries.append({"path": rel, "url": f"./{url_path}", "size": len(payload), "sha256": digest})
+    has_map = any(str(e["path"]).lower().endswith((".unr", ".fuk")) for e in game_asset_entries)
+    has_audio = any(str(e["path"]).lower().endswith((".uax", ".umx", ".ogg")) for e in game_asset_entries)
+    if args.require_game_assets and not (has_map and has_audio):
+        print("Erro: assets UE2 incompletos; sao necessarios ao menos um mapa (.unr/.fuk) e audio (.uax/.umx/.ogg).", file=sys.stderr)
+        return 1
+    manifest = {"version": 1, "assets": script_manifest_entries + game_asset_entries}
+    (out_dir / "assets-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    assets["assetsManifest"] = "./assets-manifest.json"
+    assets["gameAssets"] = {"count": len(game_asset_entries), "hasMap": has_map, "hasAudio": has_audio}
+    precache_urls.append("./assets-manifest.json")
 
     # 3. loader.js com hash no nome
     loader_src = web_dir / "loader.js"
@@ -152,7 +194,7 @@ def main() -> int:
     # Browser modules are imported by stable relative URLs from the loader.
     # Include them in the offline cache alongside the hashed loader.
     browser_modules = {}
-    for module_name in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs"):
+    for module_name in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs", "vfs_assets.mjs"):
         module_src = web_dir / module_name
         if not module_src.is_file():
             print(f"Erro: {module_src} nao encontrado", file=sys.stderr)

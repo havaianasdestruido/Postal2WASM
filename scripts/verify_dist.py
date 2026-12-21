@@ -101,6 +101,7 @@ def main() -> int:
         action="store_true",
         help="Exige glue ESM do wasm-bindgen no bundle (Fase 03)",
     )
+    parser.add_argument("--require-game-assets", action="store_true", help="Exige mapa e pacote de audio UE2 no bundle")
     args = parser.parse_args()
 
     dist_dir = Path(args.dist_dir).resolve()
@@ -162,6 +163,39 @@ def main() -> int:
         return 1
 
     assets = build_info.get("assets", {})
+    manifest_name = assets.get("assetsManifest")
+    if manifest_name:
+        manifest_path = dist_dir / str(manifest_name).removeprefix("./")
+        if not manifest_path.is_file():
+            print("Erro: manifesto de assets UE2 ausente", file=sys.stderr)
+            return 1
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entries = manifest.get("assets") if manifest.get("version") == 1 else None
+        if not isinstance(entries, list):
+            print("Erro: manifesto de assets UE2 invalido", file=sys.stderr)
+            return 1
+        has_map = False
+        has_audio = False
+        for entry in entries:
+            if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("path", "url")):
+                print("Erro: entrada invalida no manifesto de assets UE2", file=sys.stderr)
+                return 1
+            asset_path = dist_dir / entry["url"].removeprefix("./")
+            if not asset_path.is_file():
+                print(f"Erro: asset ausente: {entry['url']}", file=sys.stderr)
+                return 1
+            if entry.get("size") != asset_path.stat().st_size or entry.get("sha256") != sha256_file(asset_path):
+                print(f"Erro: hash/tamanho divergente para {entry['path']}", file=sys.stderr)
+                return 1
+            suffix = Path(entry["path"]).suffix.lower()
+            has_map |= suffix in {".unr", ".fuk"}
+            has_audio |= suffix in {".uax", ".umx", ".ogg"}
+        if args.require_game_assets and not (has_map and has_audio):
+            print("Erro: Phase 07 exige ao menos um mapa e um pacote de audio UE2", file=sys.stderr)
+            return 1
+    elif args.require_game_assets:
+        print("Erro: assetsManifest ausente em build-info.json", file=sys.stderr)
+        return 1
     check_hashed_asset(dist_dir, assets["loader"])
     if args.require_wasm or "wasm" in assets:
         if "wasm" not in assets:

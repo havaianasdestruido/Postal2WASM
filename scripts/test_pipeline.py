@@ -78,6 +78,11 @@ class PipelineTests(unittest.TestCase):
                 '{"usccVersion":"0.1.0","packageCount":1,"ucFileCount":1,"packages":["Core"]}\n',
                 encoding="utf-8",
             )
+            assets_dir = tmp_path / "game-assets"
+            (assets_dir / "Maps").mkdir(parents=True)
+            (assets_dir / "Sounds").mkdir()
+            (assets_dir / "Maps" / "Entry.unr").write_bytes(b"test-map-package")
+            (assets_dir / "Sounds" / "Weapons.uax").write_bytes(b"test-audio-package")
 
             dist_1 = tmp_path / "dist1"
             res = self._run(
@@ -87,6 +92,7 @@ class PipelineTests(unittest.TestCase):
                 "--out-dir", str(dist_1),
                 "--wasm-file", str(wasm_file),
                 "--scripts-dir", str(scripts_dir),
+                "--assets-dir", str(assets_dir),
                 "--fork-dir", str(fake_fork),
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -97,11 +103,27 @@ class PipelineTests(unittest.TestCase):
                 "--require-fork-sha",
                 "--expected-fork-sha", fork_sha_1,
                 "--require-wasm",
+                "--require-game-assets",
             )
             self.assertEqual(verify_res.returncode, 0, verify_res.stderr)
 
             info_1 = json.loads((dist_1 / "build-info.json").read_text(encoding="utf-8"))
-            for module in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs"):
+            self.assertEqual(info_1["assets"]["gameAssets"], {"count": 2, "hasMap": True, "hasAudio": True})
+            manifest = json.loads((dist_1 / "assets-manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                {entry["path"] for entry in manifest["assets"] if not entry["path"].startswith("scripts/")},
+                {"Maps/Entry.unr", "Sounds/Weapons.uax"},
+            )
+            self.assertTrue(any(entry["path"].startswith("scripts/") for entry in manifest["assets"]))
+            first_asset = dist_1 / manifest["assets"][0]["url"].removeprefix("./")
+            original_bytes = first_asset.read_bytes()
+            first_asset.write_bytes(original_bytes + b"corrupt")
+            corrupted_bundle = self._run(
+                "scripts/verify_dist.py", str(dist_1), "--require-game-assets"
+            )
+            self.assertNotEqual(corrupted_bundle.returncode, 0)
+            first_asset.write_bytes(original_bytes)
+            for module in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs", "vfs_assets.mjs"):
                 self.assertEqual((dist_1 / module).read_bytes(), (REPO_ROOT / "web" / module).read_bytes())
                 self.assertIn(f"./{module}", (dist_1 / "sw.js").read_text(encoding="utf-8"))
                 self.assertIn(module, info_1["assets"]["browserModules"])
@@ -128,6 +150,7 @@ class PipelineTests(unittest.TestCase):
                 "--out-dir", str(dist_2),
                 "--wasm-file", str(wasm_file),
                 "--scripts-dir", str(scripts_dir),
+                "--assets-dir", str(assets_dir),
                 "--fork-dir", str(fake_fork),
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
@@ -137,6 +160,18 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(info_2["forkSha"], fork_sha_2)
             self.assertNotEqual(info_1["assets"]["wasm"], info_2["assets"]["wasm"])
             self.assertNotEqual(sw_1, sw_2)
+
+            empty_assets = tmp_path / "empty-assets"
+            empty_assets.mkdir()
+            missing_game_assets = self._run(
+                "scripts/build_site.py",
+                "--repo-root", ".",
+                "--web-dir", "web",
+                "--out-dir", str(tmp_path / "missing-assets-dist"),
+                "--assets-dir", str(empty_assets),
+                "--require-game-assets",
+            )
+            self.assertNotEqual(missing_game_assets.returncode, 0)
 
             # Verifica que verify_dist rejeita HTML com texto visivel
             (dist_2 / "index.html").write_text(

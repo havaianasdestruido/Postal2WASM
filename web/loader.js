@@ -102,6 +102,8 @@
         // Objeto { module_or_path } e a forma atual (0.2.1xx); aceita string
         // tambem, mas o objeto evita o aviso de deprecacao do proprio glue.
         await glue.default({ module_or_path: wasmPath });
+        const { mountVfsAssets } = await import("./vfs_assets.mjs");
+        await mountVfsAssets(glue, buildInfo);
         if (debugMode) {
           console.debug("[Postal2WASM] runtime carregado via wasm-bindgen:", { wasmPath, gluePath });
         }
