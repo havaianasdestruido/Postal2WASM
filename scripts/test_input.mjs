@@ -5,6 +5,7 @@ import { BrowserInput } from "../web/input.mjs";
 function setup() {
   globalThis.window = new EventTarget();
   globalThis.document = new EventTarget();
+  document.exitPointerLock = () => { document.pointerLockElement = null; };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
   const canvas = { requestPointerLock: async () => { document.pointerLockElement = canvas; } };
   const input = new BrowserInput(canvas, { sensitivity: 2, invertY: true });
