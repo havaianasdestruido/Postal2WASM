@@ -185,12 +185,15 @@ em OPFS fica para a Phase 09.
 
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
-- [ ] **Áudio:** Web Audio API (+ `AudioWorklet`): decodificar `.uax`/`.ogg`, 3D posicional, reverb por zona, música (`.ogg`) com loop, mixagem por categoria (SFX/Voz/Música).
-- [ ] **Input:** Pointer Lock + `mousemove` bruto (`movementX/Y`), sensibilidade, inverter Y.
-- [ ] **WASD por padrão** (`W/A/S/D` mover, `Espaço` pular, `Shift` correr/andar, `Ctrl` agachar, `E` usar, `R` recarregar, mouse para mirar/atirar, roda para trocar arma, `Esc` menu) — traduzido para `EInputKey` do UE2 e injetado no `PlayerInput`.
+  - [x] **Áudio base:** Web Audio mixer com buses SFX/Voz/Música, áudio posicional, reverb configurável, loop de música, `AudioWorklet` PCM e decodificação WAVE PCM ou formatos aceitos pelo browser.
+  - [ ] **Áudio do jogo:** extrair os bytes reais de `Sound` em `.uax` e `Music` em `.umx`/`.ogg` dos exports UE2, disparar `PlaySound`/`PlayMusic` do runtime e escolher reverb conforme a zona do jogador.
+  - [x] **Input de navegador:** Pointer Lock e movimento bruto (`movementX/Y`), sensibilidade e inverter Y.
+  - [x] **Tradução de teclas:** códigos físicos e eventos de teclado, mouse, roda e eixos mapeados para valores de `EInputKey`/`EInputAction` do fork.
+  - [ ] **Input do jogo:** injetar eventos e eixos no `PlayerInput` do `PlayerController` ativo. Movimentação atual controla a câmera de demonstração. Pulo, agachar, usar, recarregar, mira, disparo, troca de arma e menu ainda não estão ligados ao jogador UnrealScript.
 - [x] Layout independente de idioma: usar `KeyboardEvent.code` (posição física) — WASD funciona em AZERTY/ABNT2.
-- [ ] Loop fixo de simulação (tick a 30/60 Hz) + render com interpolação; `requestAnimationFrame`; tempo de jogo robusto a aba em segundo plano.
-- [ ] Captura de teclas do navegador (`Tab`, `F5`, `Ctrl+W` não são bloqueáveis; documentar) e `Keyboard Lock API` quando disponível em fullscreen.
+  - [x] Loop fixo de 60 Hz para movimento da câmera de demonstração e partículas, render com interpolação, `requestAnimationFrame` e reset de tempo ao retomar a aba.
+  - [ ] Avançar o tick da VM e do mundo Unreal no mesmo relógio fixo.
+  - [x] Captura de teclas com `Keyboard Lock API` opcional em fullscreen e documentação de atalhos reservados pelo browser (`Tab`, `F5`, `Ctrl+W`).
 
 **Aceite:** andar, pular, mirar e atirar num mapa com som, sem dessincronia de tick.
 
