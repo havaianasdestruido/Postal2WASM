@@ -227,6 +227,12 @@
   }
 
   async function boot() {
+    try {
+      const { installAudioHost } = await import("./audio.mjs");
+      globalThis.__POSTAL2_AUDIO__ = installAudioHost();
+    } catch (error) {
+      console.warn("[Postal2WASM] Audio indisponivel:", error);
+    }
     await registerServiceWorker();
     await ensureStoragePersistence();
     const buildInfo = await loadBuildInfo();

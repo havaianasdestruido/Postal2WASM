@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AudioMixer } from "./audio.mjs";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { AudioMixer, installAudioHost } from "./audio.mjs";
 
 function context() {
   const node = () => ({
@@ -53,4 +55,41 @@ test("zone, resume and non-destructive decode", async () => {
   assert.equal(ctx.state, "running");
   const bytes = new ArrayBuffer(4);
   assert.notEqual(await mixer.decode(bytes), bytes);
+});
+
+test("host creates audio only after gesture and removes listeners", () => {
+  const events = new Map();
+  const target = {
+    addEventListener: (key, fn) => events.set(key, fn),
+    removeEventListener: key => events.delete(key),
+    AudioContext: class {
+      constructor() { Object.assign(this, context()); }
+      async close() {}
+    },
+  };
+  const host = installAudioHost(target);
+  assert.equal(host.mixer, null);
+  events.get("pointerdown")();
+  assert.ok(host.mixer);
+  host.dispose();
+  assert.equal(events.size, 0);
+  assert.equal(host.mixer, null);
+});
+
+test("worklet streams planar PCM across render blocks", () => {
+  let Processor;
+  runInNewContext(readFileSync(new URL("./pcm-worklet.js", import.meta.url), "utf8"), {
+    AudioWorkletProcessor: class { constructor() { this.port = {}; } },
+    registerProcessor: (_, cls) => { Processor = cls; },
+    sampleRate: 48000, Float32Array,
+  });
+  const processor = new Processor();
+  processor.port.onmessage({ data: { type: "pcm", channels: [Float32Array.of(1, 2, 3)] } });
+  const block = [new Float32Array(2), new Float32Array(2)];
+  processor.process([], [block]);
+  assert.deepEqual([...block[1]], [1, 2]);
+  const next = [new Float32Array(2)];
+  processor.process([], [next]);
+  assert.deepEqual([...next[0]], [3, 0]);
+  assert.equal(processor.frames, 0);
 });

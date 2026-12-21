@@ -15,10 +15,20 @@ export class AudioMixer {
     this.wet.gain.value = 0;
     this.reverb.connect(this.wet);
     this.wet.connect(this.master);
+    for (const bus of this.buses.values()) bus.connect(this.reverb);
   }
 
   async resume() {
     if (this.context.state === "suspended") await this.context.resume();
+  }
+
+  async stream(moduleUrl = new URL("./pcm-worklet.js", import.meta.url)) {
+    await this.context.audioWorklet.addModule(moduleUrl);
+    const node = new AudioWorkletNode(this.context, "pcm-stream", {
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+    });
+    node.connect(this.buses.get("music"));
+    return node;
   }
 
   async decode(bytes) {
@@ -68,9 +78,35 @@ export class AudioMixer {
       output = panner;
     }
     output.connect(bus);
-    if (position) output.connect(this.reverb);
     source.onended = () => { source.disconnect(); if (panner) panner.disconnect(); };
     source.start();
     return source;
   }
+}
+
+// The browser requires a gesture before audio can start. Keep creation lazy.
+export function installAudioHost(target = window) {
+  let mixer = null;
+  const activate = () => {
+    const AudioContextClass = target.AudioContext || target.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+      if (!mixer) mixer = new AudioMixer(new AudioContextClass());
+      void mixer.resume().catch(() => {});
+    } catch (error) {
+      console.warn("Audio initialization failed", error);
+    }
+  };
+  target.addEventListener("pointerdown", activate);
+  target.addEventListener("keydown", activate);
+  const host = {
+    get mixer() { return mixer; },
+    dispose() {
+      target.removeEventListener("pointerdown", activate);
+      target.removeEventListener("keydown", activate);
+      if (mixer) void mixer.context.close();
+      mixer = null;
+    },
+  };
+  return host;
 }
