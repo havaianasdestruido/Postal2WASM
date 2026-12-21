@@ -186,7 +186,7 @@ em OPFS fica para a Phase 09.
 **Objetivo:** jogo "sentível" com teclado e mouse.
 
   - [x] **Áudio base:** Web Audio mixer com buses SFX/Voz/Música, áudio posicional, reverb configurável, loop de música, `AudioWorklet` PCM e decodificação WAVE PCM ou formatos aceitos pelo browser.
-  - [ ] **Áudio do jogo:** o runtime decodifica e toca assets `Sound`/`Music` do VFS, liga `PlaySound`/`PlayMusic`/`StopMusic` da VM ao Web Audio e atualiza áudio espacial e reverb conforme a zona. O build atual não fornece pacotes de áudio nem monta assets no VFS.
+  - [ ] **Game audio:** runtime decoding, UnrealScript sound natives, and VFS mounting are implemented. The build now packages and verifies game assets when supplied; no Postal 2 map or audio packages are available in this checkout for real-game verification.
   - [x] **Input de navegador:** Pointer Lock e movimento bruto (`movementX/Y`), sensibilidade e inverter Y.
   - [x] **Tradução de teclas:** códigos físicos e eventos de teclado, mouse, roda e eixos mapeados para valores de `EInputKey`/`EInputAction` do fork.
   - [x] **Input do jogo:** traduzir eventos e eixos para `PlayerInput`; ligar mover, pular, agachar, correr, usar, recarregar, mirar, disparar, trocar arma e menu à sessão do jogador e ao `PlayerController` quando há mapa carregado.
