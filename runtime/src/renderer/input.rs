@@ -9,7 +9,7 @@
 //! `yaw` crescente vira para a ESQUERDA e `pitch` crescente olha para CIMA.
 
 use super::camera::Camera;
-use super::math::{vec3_add, vec3_scale, vec3_normalize, Vec3};
+use super::math::{vec3_add, vec3_normalize, vec3_scale, Vec3};
 
 /// URU por pixel de mouse com a sensibilidade padrao (1 grau a cada ~14 px).
 pub const DEFAULT_MOUSE_SENSITIVITY: f32 = 32.0;
@@ -28,6 +28,150 @@ pub enum Action {
     Up,
     Down,
     Sprint,
+}
+
+/// UE2 `EInputAction` values shared by keyboard and mouse event translation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputEventKind {
+    Press,
+    Release,
+    Axis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EngineInputEvent {
+    /// Numeric value from `Engine.Interactions.EInputKey`.
+    pub key: u16,
+    pub kind: InputEventKind,
+    pub delta: f32,
+}
+
+/// Translate browser physical codes into UE2 key codes and input edges.
+/// The values follow `Engine/Classes/Interactions.uc` in the fork.
+pub fn key_event(code: &str, pressed: bool) -> Option<EngineInputEvent> {
+    let key = match code {
+        "Space" => 32,
+        "ArrowUp" => 38,
+        "ArrowDown" => 40,
+        "ArrowLeft" => 37,
+        "ArrowRight" => 39,
+        "ShiftLeft" => 160,
+        "ShiftRight" => 161,
+        "ControlLeft" => 162,
+        "ControlRight" => 163,
+        "Escape" => 27,
+        "Enter" => 13,
+        "Tab" => 9,
+        "Backspace" => 8,
+        "CapsLock" => 20,
+        _ if code.len() == 4
+            && code.starts_with("Key")
+            && code.as_bytes()[3].is_ascii_uppercase() =>
+        {
+            65 + (code.as_bytes()[3] - b'A') as u16
+        }
+        _ if code.len() == 6
+            && code.starts_with("Digit")
+            && code.as_bytes()[5].is_ascii_digit() =>
+        {
+            48 + (code.as_bytes()[5] - b'0') as u16
+        }
+        _ if code.starts_with('F')
+            && code[1..]
+                .parse::<u16>()
+                .is_ok_and(|n| (1..=24).contains(&n)) =>
+        {
+            111 + code[1..].parse::<u16>().unwrap()
+        }
+        _ if code.len() == 7
+            && code.starts_with("Numpad")
+            && code.as_bytes()[6].is_ascii_digit() =>
+        {
+            96 + (code.as_bytes()[6] - b'0') as u16
+        }
+        "NumpadMultiply" => 106,
+        "NumpadAdd" => 107,
+        "NumpadSubtract" => 109,
+        "NumpadDecimal" => 110,
+        "NumpadDivide" => 111,
+        "NumpadEnter" => 13,
+        "Semicolon" => 186,
+        "Equal" => 187,
+        "Comma" => 188,
+        "Minus" => 189,
+        "Period" => 190,
+        "Slash" => 191,
+        "Backquote" => 192,
+        "BracketLeft" => 219,
+        "Backslash" => 220,
+        "BracketRight" => 221,
+        "Quote" => 222,
+        _ => return None,
+    };
+    Some(EngineInputEvent {
+        key,
+        kind: if pressed {
+            InputEventKind::Press
+        } else {
+            InputEventKind::Release
+        },
+        delta: 0.0,
+    })
+}
+
+/// UE2 mouse button values and wheel edge values from `EInputKey`.
+pub fn mouse_event(button: i16, pressed: bool) -> Option<EngineInputEvent> {
+    let key = match button {
+        0 => 1,
+        1 => 4,
+        2 => 2,
+        3 => 193,
+        4 => 194,
+        _ => return None,
+    };
+    Some(EngineInputEvent {
+        key,
+        kind: if pressed {
+            InputEventKind::Press
+        } else {
+            InputEventKind::Release
+        },
+        delta: 0.0,
+    })
+}
+
+pub fn wheel_event(delta_y: f64) -> Option<EngineInputEvent> {
+    if !delta_y.is_finite() || delta_y == 0.0 {
+        return None;
+    }
+    Some(EngineInputEvent {
+        key: if delta_y < 0.0 { 236 } else { 237 },
+        kind: InputEventKind::Press,
+        delta: 1.0,
+    })
+}
+
+pub fn mouse_axis(dx: f64, dy: f64) -> [EngineInputEvent; 2] {
+    [
+        EngineInputEvent {
+            key: 228,
+            kind: InputEventKind::Axis,
+            delta: finite_delta(dx),
+        },
+        EngineInputEvent {
+            key: 229,
+            kind: InputEventKind::Axis,
+            delta: finite_delta(dy),
+        },
+    ]
+}
+
+fn finite_delta(value: f64) -> f32 {
+    if value.is_finite() {
+        value.clamp(-32768.0, 32767.0) as f32
+    } else {
+        0.0
+    }
 }
 
 /// Mapeia `KeyboardEvent.code` (layout-independente) para uma [`Action`].
@@ -131,7 +275,9 @@ impl CameraController {
     pub fn from_query(query: &str) -> Self {
         let mut controller = Self::default();
         for pair in query.trim_start_matches('?').split('&') {
-            let Some((key, value)) = pair.split_once('=') else { continue };
+            let Some((key, value)) = pair.split_once('=') else {
+                continue;
+            };
             match key {
                 "sensitivity" => {
                     if let Ok(value) = value.parse::<f32>() {
@@ -247,10 +393,16 @@ mod tests {
     #[test]
     fn query_options_validate_sensitivity() {
         let controller = CameraController::from_query("?sensitivity=2&invertY=1");
-        assert_eq!(controller.mouse_sensitivity, DEFAULT_MOUSE_SENSITIVITY * 2.0);
+        assert_eq!(
+            controller.mouse_sensitivity,
+            DEFAULT_MOUSE_SENSITIVITY * 2.0
+        );
         assert!(controller.invert_y);
         for value in ["NaN", "inf", "0", "-1", "11", "invalid"] {
-            assert_eq!(CameraController::from_query(&format!("?sensitivity={value}")).mouse_sensitivity, DEFAULT_MOUSE_SENSITIVITY);
+            assert_eq!(
+                CameraController::from_query(&format!("?sensitivity={value}")).mouse_sensitivity,
+                DEFAULT_MOUSE_SENSITIVITY
+            );
         }
     }
 
@@ -264,6 +416,29 @@ mod tests {
         assert_eq!(key_action("Space"), Some(Action::Up));
         assert_eq!(key_action("ShiftLeft"), Some(Action::Sprint));
         assert_eq!(key_action("KeyZ"), None);
+    }
+
+    #[test]
+    fn browser_keys_translate_to_fork_einputkey_codes() {
+        assert_eq!(
+            key_event("KeyW", true),
+            Some(EngineInputEvent {
+                key: 87,
+                kind: InputEventKind::Press,
+                delta: 0.0
+            })
+        );
+        assert_eq!(key_event("Space", false).unwrap().key, 32);
+        assert_eq!(key_event("ShiftLeft", true).unwrap().key, 160);
+        assert_eq!(key_event("F5", true).unwrap().key, 116);
+        assert_eq!(key_event("Numpad7", false).unwrap().key, 103);
+        assert_eq!(key_event("Backquote", true).unwrap().key, 192);
+        assert_eq!(mouse_event(0, true).unwrap().key, 1);
+        assert_eq!(mouse_event(2, false).unwrap().key, 2);
+        assert_eq!(wheel_event(-1.0).unwrap().key, 236);
+        assert_eq!(wheel_event(f64::NAN), None);
+        assert_eq!(mouse_axis(f64::INFINITY, -12.0)[0].delta, 0.0);
+        assert_eq!(mouse_axis(12.0, -12.0)[1].delta, -12.0);
     }
 
     #[test]
@@ -298,7 +473,10 @@ mod tests {
         let mut cam = Camera::default();
         controller.mouse_look(&mut cam, 100.0, 0.0);
         // Yaw diminui (vira a direita): 65536 - 100*32.
-        assert_eq!(cam.rotation.1, wrap_uru(-(100.0f32 * DEFAULT_MOUSE_SENSITIVITY) as i32));
+        assert_eq!(
+            cam.rotation.1,
+            wrap_uru(-(100.0f32 * DEFAULT_MOUSE_SENSITIVITY) as i32)
+        );
         let mut cam2 = Camera::default();
         controller.mouse_look(&mut cam2, 0.0, 100.0);
         assert!(cam2.rotation.0 < 0, "pitch negativo olha para baixo");
