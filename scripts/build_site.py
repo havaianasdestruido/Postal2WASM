@@ -149,6 +149,19 @@ def main() -> int:
     assets["loader"] = loader_name
     precache_urls.append(f"./{loader_name}")
 
+    # Browser modules are imported by stable relative URLs from the loader.
+    # Include them in the offline cache alongside the hashed loader.
+    browser_modules = {}
+    for module_name in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs"):
+        module_src = web_dir / module_name
+        if not module_src.is_file():
+            print(f"Erro: {module_src} nao encontrado", file=sys.stderr)
+            return 1
+        shutil.copy2(module_src, out_dir / module_name)
+        browser_modules[module_name] = sha256_file(module_src)
+        precache_urls.append(f"./{module_name}")
+    assets["browserModules"] = browser_modules
+
     # 4. index.html minimo apontando para loader.<hash>.js e meta p2-wasm
     index_src = web_dir / "index.html"
     if not index_src.is_file():

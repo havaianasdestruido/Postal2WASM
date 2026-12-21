@@ -255,6 +255,9 @@ jobs:
       - name: Run static pipeline unit tests
         run: python3 -m unittest scripts/test_pipeline.py -v
 
+      - name: Test browser audio and keyboard modules
+        run: node --test web/*.test.mjs
+
       - name: Assemble static site bundle (dist/)
         env:
           FORK_REF: ${{ inputs.fork_ref || 'master' }}

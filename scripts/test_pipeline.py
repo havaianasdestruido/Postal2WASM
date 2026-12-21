@@ -101,6 +101,10 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(verify_res.returncode, 0, verify_res.stderr)
 
             info_1 = json.loads((dist_1 / "build-info.json").read_text(encoding="utf-8"))
+            for module in ("audio.mjs", "pcm-worklet.js", "keyboard_lock.mjs"):
+                self.assertEqual((dist_1 / module).read_bytes(), (REPO_ROOT / "web" / module).read_bytes())
+                self.assertIn(f"./{module}", (dist_1 / "sw.js").read_text(encoding="utf-8"))
+                self.assertIn(module, info_1["assets"]["browserModules"])
             self.assertEqual(info_1["forkSha"], fork_sha_1)
             sw_1 = (dist_1 / "sw.js").read_text(encoding="utf-8")
 
