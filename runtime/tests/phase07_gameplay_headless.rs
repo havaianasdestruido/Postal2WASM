@@ -71,13 +71,22 @@ fn installed_postal2_phase07_map_and_audio_packages_parse() {
         }
     }
 
-    let Ok(fork) = std::env::var("P2SCRIPT_DIR") else {
-        return;
+    let fork = std::env::var_os("P2SCRIPT_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.join("Core/Classes/Object.uc").is_file())
+        .or_else(|| {
+            let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            [manifest_dir.join("../p2script"), manifest_dir.join("p2script")]
+                .into_iter()
+                .find(|path| path.join("Core/Classes/Object.uc").is_file())
+        });
+    let Some(fork) = fork else {
+        panic!("Postal 2 scripts unavailable: set P2SCRIPT_DIR to the checked out p2unrealscript fork");
     };
     let mut vfs = postal2_runtime::vfs::Vfs::new();
     let mut vm = postal2_runtime::vm::VirtualMachine::new();
     let classes = vm
-        .load_uc_tree(std::path::Path::new(&fork), &mut vfs)
+        .load_uc_tree(&fork, &mut vfs)
         .expect("compile installed Postal 2 script fork");
     assert!(classes >= 2300, "compiled {classes} UnrealScript classes");
     let map_path = root.join("Maps/Entry.fuk");
