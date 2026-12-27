@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Postal 2 WASM</title>
+<title>Postal 2 WASM — jogue Postal 2 no navegador</title>
+<meta name="description" content="Postal 2 rodando no navegador via WebAssembly: abra a página e jogue direto, sem instalar nada. Port experimental do jogo para a web.">
+<link rel="canonical" href="https://pato.is-a.dev/Postal2WASM/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Postal 2 WASM — jogue Postal 2 no navegador">
+<meta property="og:description" content="Postal 2 rodando no navegador via WebAssembly, sem instalar nada.">
+<meta property="og:url" content="https://pato.is-a.dev/Postal2WASM/">
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
   #canvas { width: 100vw; height: 100vh; display: block; touch-action: none; user-select: none; background: #000; }
@@ -12,7 +18,9 @@
 </style>
 </head>
 <body>
+<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Postal 2 WASM</h1>
 <canvas id="canvas"></canvas>
+<noscript><p>Postal 2 WASM precisa de JavaScript e WebAssembly para rodar no navegador.</p></noscript>
 <script src="./loader.js"></script>
 </body>
 </html>
